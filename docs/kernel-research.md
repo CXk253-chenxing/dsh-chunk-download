@@ -15,6 +15,7 @@
    - 同语言里 `go-android` 也已经配好，真机原生二进制也可行。
    - 代价：二进制 ~10–15 MB、有 GC；对这台手机完全可接受。
 3. **Rust 是合格的备选**（tokio + reqwest + rustls，体积 4–8 MB、无 GC、内存更稳）。如果后续对内存/体积有硬指标，或要把内核嵌进 Android App 的 .so，Rust + `gosh-dl`（MIT，可直接 fork）更顺手。**两者的 IPC 协议保持一致，可替换。**
+   > 横向盘点（见 2.5）后这一条更明确：Go 侧有 grab / go-getter / go-retryablehttp / anacrolix-torrent / Surge / Gopeed 一整串可读可抄的成熟代码；Rust 侧能直接对标的只有 gosh-dl（37★，很年轻），其余多是 GUI 或停更项目。
 4. **先补 Node 引擎的两个硬伤再换内核**（同一套对比基准）：
    - 我们 8 张 16 连接时用了 `chunkCount = max(bySize, connections*8) = 128`、每片 64 KiB —— **aria2 的最小分片默认 20 MiB、gosh-dl 的 `MIN_SEGMENT_SIZE=1 MiB`**。64 KiB 的片在高速链路上是纯开销（每片一次请求+头+调度）。
    - 没有「慢启动」与「窃取」：一开始就 16 条连接容易吃 429；末尾一根慢连接拖死整体。
@@ -117,6 +118,36 @@
 | 事件 | 轮询 1s | 推送（250ms 节流） |
 
 **直接可做的 1 个对照实验**：把 `planChunkCount` 改成 `max(1, connections)` 且 `minChunk=1 MiB`，16 连接下应能看到 5–6 MB/s → 8–10 MB/s（接近 aria2）。若确认，先修 Node 引擎兜底，再换内核。
+
+### 2.5 更广泛的横向盘点（2026-12 数据）
+
+| 项目 | 语言/许可 | 星数 | 状态 | 与我们相关的东西 |
+|---|---|---|---|---|
+| [aria2](https://github.com/aria2/aria2) | C++ / GPL-2.0 | 43.8k | 活跃 | 分段模型、控制文件、JSON-RPC（见 2.1） |
+| [wget2](https://github.com/rockdaboot/wget2) | C / GPL-3.0 | 818 | 活跃 | Metalink、HTTP/2 并行、递归；可作「协议行为」对照（`--no-clobber`、`--continue`） |
+| [axel](https://github.com/axel-download-accelerator/axel) | C / GPL-2.0 | 3.4k | 2026 活跃 | 极简 N 段 + 轮转，思路最直白（先算 total/连接数，每连接一个 Range，进度按字节累加） |
+| [saldl](https://github.com/saldl/saldl) | C / AGPL-3.0 | 261 | 2024 | 专注速度/稳定的 CLI；多连接 + 断点 |
+| [hget](https://github.com/huydx/hget) | Go / MIT | 991 | 2022 停更 | Go 写的可中断续传加速器，代码小（可读性参考） |
+| [snatch](https://github.com/derniercri/snatch) | Rust / MIT | 686 | 2017 停更 | 早期 Rust 分段下载器（设计参考） |
+| [grab](https://github.com/cavaliergopher/grab) | Go / BSD-3 | 1.5k | 2026 | **Go 下载库**：断点续传、校验、进度回调、context；适合参考 API 形状（不推荐直接用：不走 HTTP/2 压测、无慢启动/窃取） |
+| [go-getter](https://github.com/hashicorp/go-getter) | Go / MPL-2.0 | 1.8k | 2026 | 协议探测 + 自动解压 + 校验（http/s3/git/hg/gcs），可参考「URL 探测/元数据」层 |
+| [go-retryablehttp](https://github.com/hashicorp/go-retryablehttp) | Go / MPL-2.0 | 2.4k | 2026 | 退避 + 分类重试策略的成熟实现 |
+| [Surge](https://github.com/SurgeDM/Surge) | Go / MIT | 3.7k | 2026 活跃 | 现代 Go TUI 下载器，**自研内核**（不依赖 aria2）：`internal/orchestrator`、`cmd/fetch_*`、session 恢复、限速、远程控制；可看它怎么组织「单二进制 + 引擎 + TUI」 |
+| [net-merge](https://github.com/net-merge/net-merge) | Go / MIT | 4.9k | 2026 | **多网络接口聚合**（WiFi+热点同时用）；不是下载内核，但思路可作 P2「多链路」 |
+| [N_m3u8DL-RE](https://github.com/nilaoda/N_m3u8DL-RE) | C# / MIT | 9.2k | 2026 活跃 | **HLS/DASH 下载器参考**：分片线程池、AES-128/CENC 解密、直播流、合并（ffmpeg 或二进制 concat）；我们做 HLS/DASH 必读 |
+| [N_m3u8DL-CLI](https://github.com/nilaoda/N_m3u8DL-CLI) | C# / MIT | 16.2k | 2023 | 旧版，思路同上 |
+| [m3u8-downloader](https://github.com/HeiSir2014/M3U8-Downloader) | JS | 4.2k | 2025 | m3u8 + 多线程 + 断点缓存，前端实现参考 |
+| [xdm](https://github.com/subhra74/xdm) | Kotlin / GPL-3.0 | 9.2k | 2026 | 浏览器集成 + 多段下载（Java 桌面） |
+| [Motrix](https://github.com/agalwood/Motrix) | TS / MIT | 59.7k | 2026 | Electron 壳 + aria2，**不是内核**；可参考 UI 功能集（下载管理、完成后动作、托盘） |
+| [prism-download-manager](https://github.com/FortoGraphy/prism-download-manager) | Rust / MIT | 5.3k | 2026 | 新 IDM 替代（GUI，桌面） |
+| [rqbit](https://github.com/ikatson/librqbit) | Rust / ... | — | 活跃 | 纯 Rust BT 库（若走 Rust 路线做 BT） |
+| [anacrolix/torrent](https://github.com/anacrolix/torrent) | Go / MPL-2.0 | 6.2k | 2026 | Go 的 BT 首选（DHT/PEX/uTP/WebSeed/加密） |
+
+**从横向盘点得到的三条补充结论**
+
+1. **「分段下载」这一层大家写得很小**：axel/hget/snatch 这类 500–2000 行；真正的复杂度都在**协议（BT/HLS/DASH）、恢复、限速、调度**上。所以 M0 的 HTTP 内核不会是大工程，别怕自研。
+2. **Go 生态的成熟度明显更高**：grab、go-getter、go-retryablehttp、anacrolix/torrent、Surge（自研引擎）、gopeed —— 全是现成可读的 Go。Rust 侧 gosh-dl 是唯一「直接对标」的库，且很年轻（37★）；其它多是 GUI 或停更项目。
+3. **HLS/DASH 要单列设计**：N_m3u8DL-RE 是这一块的事实标准，设计要点（分片线程池、AES-128-CBC/CENC、直播续播、merge 方式）可以直接对照着写，不要等 BT 做完了再补。
 
 ---
 
