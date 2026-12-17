@@ -22,6 +22,7 @@
 
 import os from 'node:os'
 import path from 'node:path'
+import fsp from 'node:fs/promises'
 import { DownloadEngine } from './lib/engine.js'
 import { formatTaskBlock, formatTaskList, formatSpeed } from './lib/format.js'
 
@@ -199,7 +200,9 @@ export function apply(ctx, config = {}) {
             const file = path.join(engine.stateDir, 'ui.log')
             await fsp.mkdir(engine.stateDir, { recursive: true })
             await fsp.appendFile(file, `${new Date().toISOString()} ${body}\n`)
-          } catch {}
+          } catch (error) {
+            log('warn', `写 ui.log 失败：${error?.message ?? error}`)
+          }
           sendJson(res, 200, { ok: true })
         },
       }))

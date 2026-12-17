@@ -2,6 +2,15 @@
 
 版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)；本项目处于 `0.x`，接口仍可能调整。
 
+## [0.4.1] - 2026-12-17
+
+### 修复
+
+- 补上 `index.js` 少了 `import fsp from 'node:fs/promises'`：`/chunk-download/ui-log` 每写必抛
+  ReferenceError 且被 `catch {}` 吞掉 → `ui.log` 永远不出现、"客户端没加载"的假象。
+  现在补上 import，写失败会 `log('warn', …)` 而不是静默。
+- （0.4.0 已让工具栏进度条真正挂载：`conversation.input.left` 里可见 `chunk-download` 占位）
+
 ## [0.4.0] - 2026-12-17
 
 ### 界面
