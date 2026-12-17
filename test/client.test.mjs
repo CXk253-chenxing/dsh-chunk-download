@@ -30,6 +30,7 @@ function fakeReact() {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     useState: (initial) => [initial, () => {}],
     useEffect: () => {},
+    useReducer: (reducer, initial) => [initial, () => {}],
     Fragment: 'Fragment',
     createPortal: (node) => node,
   }
@@ -58,7 +59,7 @@ test('客户端半身：加载格式 + 三个槽位注册', async () => {
 
   assert.deepEqual(
     registrations.map((r) => r.options.name),
-    ['conversation.input.dock', 'sidebar.footer.action', 'conversation.session.header.utilities'],
+    ['conversation.input.left', 'sidebar.footer.action', 'conversation.session.header.utilities'],
   )
   assert.ok(
     !registrations.some((r) => r.options.name === 'shell.overlay'),

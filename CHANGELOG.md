@@ -2,6 +2,18 @@
 
 版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)；本项目处于 `0.x`，接口仍可能调整。
 
+## [0.4.0] - 2026-12-17
+
+### 界面
+
+- **下载条挪到工具栏**（`conversation.input.left`，输入框左侧工具行，和 peak-badge 一排）；
+  不再占用输入框上方的 dock 槽位。
+- **动态进度条**：填充宽度带过渡动画；下载中叠加流动高光（`prefers-reduced-motion` 下自动关闭）；
+  带 `role="progressbar"` 与 `aria-valuenow`；显示文件名 / 百分比 / 实时速度（窄屏自动省略文件名与速度）。
+- **下载完成 / 失败提示**：轮询检测任务状态跃迁（downloading → completed / failed），
+  在顶部弹出「下载完成 · 文件名」/「下载失败 · 文件名」toast（portal 到 body，8 秒后自动消失，`aria-live`）。
+  成功/失败用状态色区分，只有状态真的变化才提示（首屏不会把历史任务当新完成）。
+
 ## [0.3.2] - 2026-12-17
 
 ### 修复

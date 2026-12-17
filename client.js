@@ -84,7 +84,7 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------- 状态仓库
 
     function createStore() {
-      let state = { data: null, error: null, open: false, panelHost: null }
+      let state = { data: null, error: null, open: false, panelHost: null, notices: [] }
       const listeners = new Set()
       return {
         get: () => state,
@@ -129,7 +129,20 @@ window.__ModuleLoader__.load({
           signal: AbortSignal.timeout(8000),
         })
         if (!res.ok) throw new Error('HTTP ' + res.status)
-        store.set({ data: await res.json(), error: null })
+        const next = await res.json()
+        const prev = store.get().data
+        const prevById = new Map(((prev && prev.tasks) || []).map((t) => [t.id, t]))
+        const notices = [...(store.get().notices || [])]
+        for (const t of (next.tasks || [])) {
+          const before = prevById.get(t.id)
+          if (!before) continue
+          if (before.status !== 'completed' && t.status === 'completed') {
+            notices.push({ id: t.id, filename: t.filename || t.url, kind: 'completed', at: Date.now() })
+          } else if (before.status !== 'failed' && t.status === 'failed') {
+            notices.push({ id: t.id, filename: t.filename || t.url, kind: 'failed', at: Date.now() })
+          }
+        }
+        store.set({ data: next, error: null, notices: notices.slice(-5) })
       } catch (error) {
         store.set({ error: error && error.message ? error.message : String(error) })
       } finally {
@@ -236,24 +249,47 @@ window.__ModuleLoader__.load({
 .cdl-bar > i { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--cdl-accent, var(--dsw-alias-brand-primary)); transition: width 180ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .cdl-bar > i { transition: none; } }
 
-/* ---- 输入框上方的下载条（手机/桌面通用） ---- */
-.cdl-dock {
-  display: flex; align-items: center; gap: 8px; width: 100%;
-  padding: 6px 8px; border-radius: 10px;
-  background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1);
+/* ---- 工具栏里的下载进度（输入框左侧工具行） ---- */
+.cdl-tbar {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 26px; padding: 0 10px; margin-right: 4px;
+  border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
+  font-size: 12px; line-height: 1; cursor: pointer; user-select: none;
+  transition: background 180ms ease, border-color 180ms ease;
 }
-.cdl-dock-main {
-  display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0;
-  border: 0; background: transparent; color: var(--dsw-alias-label-primary);
-  font-size: 12px; cursor: pointer; padding: 2px 0; text-align: left;
+.cdl-tbar:hover { background: var(--dsw-alias-interactive-bg-hover); border-color: var(--dsw-alias-border-l2); }
+.cdl-tbar:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.cdl-tbar-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); }
+.cdl-tbar-bar { position: relative; width: 68px; height: 4px; border-radius: 2px; background: var(--dsw-alias-border-l1); overflow: hidden; flex: none; }
+.cdl-tbar-bar > i { position: absolute; inset: 0 auto 0 0; border-radius: 2px; transition: width 180ms ease-out; }
+.cdl-tbar--running .cdl-tbar-bar > i::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,.55) 50%, rgba(255,255,255,0) 100%);
+  animation: cdl-shimmer 1.2s linear infinite;
 }
-.cdl-dock-main:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 6px; }
-.cdl-dock-name { max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cdl-dock-bar { position: relative; flex: 1 1 auto; height: 4px; border-radius: 2px; background: var(--dsw-alias-border-l1); overflow: hidden; }
-.cdl-dock-bar > i { position: absolute; inset: 0 auto 0 0; border-radius: 2px; transition: width 180ms ease-out; }
-.cdl-dock-meta { flex: none; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
-.cdl-dock-actions { display: flex; gap: 2px; flex: none; }
-@media (max-width: 520px) { .cdl-dock-name { display: none; } }
+@keyframes cdl-shimmer { from { transform: translateX(-100%) } to { transform: translateX(100%) } }
+.cdl-tbar-pct { font-variant-numeric: tabular-nums; font-weight: 600; }
+.cdl-tbar-speed { color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+@media (max-width: 620px) { .cdl-tbar-name { display: none; } .cdl-tbar-speed { display: none; } }
+@media (prefers-reduced-motion: reduce) { .cdl-tbar--running .cdl-tbar-bar > i::after { animation: none; } }
+
+/* ---- 下载完成 / 失败提示（portal 到 body） ---- */
+.cdl-toast {
+  position: fixed; z-index: 90; top: 54px; left: 50%; transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 14px; border-radius: 999px;
+  background: var(--dsw-alias-bg-overlay); border: 1px solid var(--dsw-alias-border-l2);
+  box-shadow: var(--dsw-shadow-lv2); color: var(--dsw-alias-label-primary);
+  font-size: 13px; line-height: 1; white-space: nowrap;
+  animation: cdl-pop 180ms ease-out;
+}
+.cdl-toast--completed { border-color: var(--dsw-alias-state-success-primary); }
+.cdl-toast--completed svg { color: var(--dsw-alias-state-success-primary); }
+.cdl-toast--failed { border-color: var(--dsw-alias-state-error-primary); }
+.cdl-toast--failed svg { color: var(--dsw-alias-state-error-primary); }
+@keyframes cdl-pop { from { opacity: 0; transform: translate(-50%, -6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (prefers-reduced-motion: reduce) { .cdl-toast { animation: none; } }
 
 /* ---- 浮动面板 ---- */
 .cdl-panel {
@@ -444,40 +480,63 @@ window.__ModuleLoader__.load({
       return h(React.Fragment, null, row, ownsPanel ? portalPanel() : null)
     }
 
-    /** 输入框上方的整条下载进度（手机/桌面都在，解决"手机看不到侧边栏"）。 */
-    function DockBar() {
+    /** 工具栏（输入框左侧工具行）里的下载进度：动态进度条 + 完成 / 失败提示。 */
+    function ToolbarBar() {
       usePolling()
       const s = useStore()
       const tasks = s.data && Array.isArray(s.data.tasks) ? s.data.tasks : []
       const unfinished = tasks.filter((t) => ACTIVE[t.status])
-      if (unfinished.length === 0) return null
-      const task = currentTask(s.data) || unfinished[0]
-      const ratio = ratioOf(task)
-      const accent = accentOf(task.status)
-      const running = task.status === 'downloading'
-      const meta = running && task.speed
-        ? `${pctText(task)} · ${fmtSpeed(task.speed)}`
-        : `${pctText(task)} · ${STATUS_TEXT[task.status] || task.status}`
-      const bar = h('div', { className: 'cdl-scope cdl-dock' },
-        h('button', {
+      const notices = (s.notices || []).filter((n) => Date.now() - n.at < 8000)
+      const [, bump] = React.useReducer((x) => x + 1, 0)
+      React.useEffect(() => {
+        if (notices.length === 0) return undefined
+        const timer = setInterval(bump, 1000)
+        return () => clearInterval(timer)
+      }, [notices.length])
+
+      if (unfinished.length === 0 && notices.length === 0) return null
+
+      const task = currentTask(s.data) || unfinished[0] || null
+      let bar = null
+      if (task) {
+        const ratio = ratioOf(task)
+        const accent = accentOf(task.status)
+        const running = task.status === 'downloading'
+        const meta = running && task.speed ? fmtSpeed(task.speed) : (STATUS_TEXT[task.status] || task.status)
+        bar = h('button', {
           type: 'button',
-          className: 'cdl-dock-main',
-          onClick: () => store.set({ open: !store.get().open, panelHost: 'dock' }),
-          'aria-label': `下载中 ${unfinished.length} 个任务，打开面板`,
+          className: 'cdl-scope cdl-tbar' + (running ? ' cdl-tbar--running' : ''),
+          title: `${task.filename || task.url} · ${pctText(task)}`,
+          'aria-label': `下载任务 ${unfinished.length} 个，${task.filename} ${pctText(task)}，打开面板`,
+          onClick: () => store.set({ open: !store.get().open, panelHost: 'toolbar' }),
         },
-          h(IconDownload, { size: 15 }),
-          h('span', { className: 'cdl-dock-name' }, task.filename || task.url),
-          h('span', { className: 'cdl-dock-bar' }, h('i', { style: { width: `${ratio * 100}%`, background: accent } })),
-          h('span', { className: 'cdl-dock-meta' }, meta)),
-        h('div', { className: 'cdl-dock-actions' },
-          running
-            ? h('button', { type: 'button', className: 'cdl-iconbtn', title: '暂停', 'aria-label': '暂停', onClick: () => control('pause', task.id) }, h(IconPause, { size: 13 }))
-            : (task.status === 'paused' || task.status === 'failed')
-              ? h('button', { type: 'button', className: 'cdl-iconbtn', title: '继续', 'aria-label': '继续', onClick: () => control('resume', task.id) }, h(IconPlay, { size: 13 }))
-              : null,
-          h('button', { type: 'button', className: 'cdl-iconbtn', title: '取消', 'aria-label': '取消', onClick: () => control('cancel', task.id) }, h(IconClose, { size: 13 }))))
-      const ownsPanel = s.open && s.panelHost === 'dock'
-      return h(React.Fragment, null, bar, ownsPanel ? portalPanel() : null)
+          h(IconDownload, { size: 14 }),
+          h('span', { className: 'cdl-tbar-name' }, task.filename || task.url),
+          h('span', {
+            className: 'cdl-tbar-bar', role: 'progressbar',
+            'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(ratio * 100),
+          }, h('i', { style: { width: `${ratio * 100}%`, background: accent } })),
+          h('span', { className: 'cdl-tbar-pct' }, pctText(task)),
+          h('span', { className: 'cdl-tbar-speed' }, meta))
+      }
+
+      const latest = notices[notices.length - 1]
+      let toast = null
+      if (latest) {
+        const done = latest.kind === 'completed'
+        toast = h('div', {
+          className: 'cdl-scope cdl-toast cdl-toast--' + latest.kind,
+          role: 'status', 'aria-live': 'polite',
+        },
+          h(done ? IconCheck : IconClose, { size: 14 }),
+          h('span', null, `${done ? '下载完成' : '下载失败'}${latest.filename ? ' · ' + latest.filename : ''}`))
+        if (typeof document !== 'undefined' && ReactDOM && typeof ReactDOM.createPortal === 'function') {
+          try { toast = ReactDOM.createPortal(toast, document.body) } catch (_) {}
+        }
+      }
+
+      const ownsPanel = s.open && s.panelHost === 'toolbar'
+      return h(React.Fragment, null, bar, toast, ownsPanel ? portalPanel() : null)
     }
 
     function TaskItem(props) {
@@ -588,8 +647,8 @@ window.__ModuleLoader__.load({
         }
       }
 
-      // 输入框上方：整条下载进度（手机 / 桌面都有）
-      mount('conversation.input.dock', 30, '下载进度', DockBar)
+      // 工具栏（输入框左侧工具行）：下载进度条 + 完成提示
+      mount('conversation.input.left', 30, '下载进度', ToolbarBar)
       // 桌面：侧边栏底部一行任务摘要（手机布局可能没有这个槽位 → 跳过）
       mount('sidebar.footer.action', 6, '下载', SidebarRow)
       // 手机 + 桌面：会话标题栏右侧的进度胶囊

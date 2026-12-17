@@ -44,8 +44,7 @@ test('UI 渲染：标题栏胶囊 / 侧边栏行 / 面板', { skip: React === nu
   }
   exportsObj.apply({ get: (key) => (key === 'slots' ? slots : undefined) })
 
-  exportsObj.__internal.store.set({
-    data: {
+  const baseData = {
       summary: { total: 2, downloading: 1, queued: 0, paused: 0, completed: 1, failed: 0, canceled: 0, activeSpeed: 3.5e6 },
       tasks: [
         {
@@ -58,10 +57,8 @@ test('UI 渲染：标题栏胶囊 / 侧边栏行 / 面板', { skip: React === nu
           downloaded: 3748, progress: 1, speed: 0, etaSeconds: null, verification: { ok: true },
         },
       ],
-    },
-    open: true,
-    panelHost: 'header',
-  })
+    }
+  exportsObj.__internal.store.set({ data: baseData, open: true, panelHost: 'header' })
 
   const render = (name) => {
     const reg = registrations.find((item) => item.options.name === name)
@@ -73,10 +70,22 @@ test('UI 渲染：标题栏胶囊 / 侧边栏行 / 面板', { skip: React === nu
   assert.match(chip, /45\.6%/, '胶囊应显示百分比')
   assert.match(chip, /MB\/s/, '胶囊应显示速度')
 
-  const dock = render('conversation.input.dock')
-  assert.ok(dock.includes('cdl-dock'), '输入框上方应有下载条')
-  assert.match(dock, /45\.6%/, '下载条应显示百分比')
-  assert.ok(dock.includes('aria-label="暂停"'), '下载条应能暂停')
+  const bar = render('conversation.input.left')
+  assert.ok(bar.includes('cdl-tbar'), '工具栏里应有下载进度条')
+  assert.match(bar, /45\.6%/, '进度条应显示百分比')
+  assert.ok(bar.includes('role="progressbar"'), '进度条应带 progressbar 语义')
+  assert.ok(bar.includes('cdl-tbar--running'), '下载中应有动画态')
+
+  // 完成提示：状态从 downloading 变成 completed 时出现「下载完成」toast
+  const completed = {
+    id: 'dl_test_1', url: 'https://example.com/a.bin', filename: 'a.bin', status: 'completed',
+    total: 1000, downloaded: 1000, speed: 0, etaSeconds: null, completedChunks: 1, chunks: 1,
+  }
+  exportsObj.__internal.store.set({ data: { tasks: [completed], summary: {}, queueOrder: [], globalSpeed: 0 }, notices: [{ id: completed.id, filename: 'a.bin', kind: 'completed', at: Date.now() }] })
+  const done = render('conversation.input.left')
+  assert.ok(done.includes('下载完成'), '完成时应在工具栏/提示中显示「下载完成」')
+  assert.ok(done.includes('cdl-toast--completed'), '完成提示应带成功样式')
+  exportsObj.__internal.store.set({ data: baseData, notices: [] })
 
   const row = render('sidebar.footer.action')
   assert.ok(row.includes('1 个任务'), '侧边栏行应显示活动任务数')
