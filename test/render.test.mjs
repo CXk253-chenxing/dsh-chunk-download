@@ -30,6 +30,7 @@ test('UI 渲染：标题栏胶囊 / 侧边栏行 / 面板', { skip: React === nu
 
   const exportsObj = mod.factory((name) => {
     if (name === 'react') return React
+    if (name === 'react-dom') return { createPortal: (node) => node }
     throw new Error(`unexpected require(${name})`)
   })
 

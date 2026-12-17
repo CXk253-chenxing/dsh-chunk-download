@@ -374,6 +374,39 @@ test('批量控制：pauseAll / resumeAll / clearFinished', async () => {
   }
 })
 
+test('分片失败：清除该分片字节 + 记录 failedChunks，恢复后可续传', async () => {
+  const payload = makePayload(1024 * 1024)
+  let fail = true
+  const server = await startFileServer({
+    payload,
+    failRange: (start) => fail && start === 256 * 1024,
+  })
+  const root = await makeTempDir()
+  const engine = newEngine(path.join(root, 'out'), path.join(root, 'state'), { retries: 0 })
+  try {
+    await engine.start()
+    const task = await engine.addTask({ url: server.url, filename: 'fail.bin' })
+    const result = await engine.waitFor(task.id, { timeoutMs: 30000 })
+    assert.equal(result.task.status, TASK_STATUS.FAILED)
+    assert.deepEqual(result.task.failedChunks, [1], '失败的分片应记录在 failedChunks')
+
+    const part = await fsp.readFile(path.join(root, 'out', 'fail.bin.part'))
+    const slice = part.subarray(256 * 1024, 512 * 1024)
+    assert.ok(slice.every((byte) => byte === 0), '失败分片区间应被清零')
+
+    fail = false
+    await engine.resume(task.id)
+    const done = await engine.waitFor(task.id, { timeoutMs: 30000 })
+    assert.equal(done.task.status, TASK_STATUS.COMPLETED)
+    const written = await fsp.readFile(path.join(root, 'out', 'fail.bin'))
+    assert.equal(sha256(written), sha256(payload), '续传后内容必须完整')
+    assert.deepEqual(done.task.failedChunks, [])
+  } finally {
+    await engine.shutdown()
+    await server.close()
+  }
+})
+
 test('拒绝非 http(s) 直链', async () => {
   const root = await makeTempDir()
   const engine = newEngine(path.join(root, 'out'), path.join(root, 'state'))

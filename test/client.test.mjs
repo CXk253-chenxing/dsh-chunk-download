@@ -31,6 +31,7 @@ function fakeReact() {
     useState: (initial) => [initial, () => {}],
     useEffect: () => {},
     Fragment: 'Fragment',
+    createPortal: (node) => node,
   }
 }
 
@@ -39,9 +40,10 @@ test('客户端半身：加载格式 + 三个槽位注册', async () => {
   assert.equal(mod.id, 'dsh-chunk-download')
 
   const exportsObj = mod.factory((name) => {
-    assert.equal(name, 'react', `客户端只应 require('react')，实际 require(${name})`)
+    assert.ok(['react', 'react-dom'].includes(name), `客户端不应 require(${name})`)
     return fakeReact()
   })
+  assert.equal(JSON.stringify(exportsObj.inject), '["slots"]', '客户端必须声明 inject: [slots]，否则 apply 跑在 slots 服务就绪之前')
   assert.equal(typeof exportsObj.apply, 'function')
 
   const registrations = []

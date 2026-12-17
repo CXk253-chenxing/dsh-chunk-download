@@ -44,6 +44,7 @@ export async function startFileServer(options = {}) {
     chunkDelayMs = 0,
     disposition = null,
     gzipWhenAccepted = false,
+    failRange = null,
   } = options
   const stats = {
     rangeRequests: 0,
@@ -107,6 +108,10 @@ export async function startFileServer(options = {}) {
       }
       const start = Number(match[1])
       const end = match[2] === '' ? payload.length - 1 : Math.min(Number(match[2]), payload.length - 1)
+      if (typeof failRange === 'function' && failRange(start, end)) {
+        res.writeHead(500, { 'content-length': 0 }).end()
+        return
+      }
       if (start >= payload.length || end < start) {
         res.writeHead(416, { 'content-range': `bytes */${payload.length}` }).end()
         return

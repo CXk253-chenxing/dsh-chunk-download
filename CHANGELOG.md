@@ -2,6 +2,22 @@
 
 版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)；本项目处于 `0.x`，接口仍可能调整。
 
+## [0.3.2] - 2026-12-17
+
+### 修复
+
+- **客户端终于会注册了**：浏览器半身没有导出 `inject = ['slots']`，apply 跑在 slots 服务就绪之前，
+  `ctx.get('slots')` 拿到 undefined 就直接 return（0.3.1 的逐个容错日志也因此一行都没写出来）。
+  现在导出 `inject: ['slots']`、apply 开头先写 ui.log，再取服务。
+- **面板改用 portal 挂到 `document.body`**：0.2.2 起 dock 槽位在 composer 内部，`position: fixed` 会被裁切/错位。
+- 客户端 `report()` 增加 `apply: start (has ctx.slots=…, get=…)`，下次有问题能直接看出是"没加载"还是"没服务"。
+
+### 新增
+
+- **分片永久失败时清除该分片数据**：重试用尽后把该区间清零（不删整个 `.part`，其它分片仍可续传），
+  记入 `failedChunks`（`chunk_download_status` 与 `/tasks` 快照可见）；恢复后重下该片，成功后从列表移除。
+- 一个分片失败会立刻叫停同任务其它 worker 并等它们退出，避免把"被关闭句柄打断"的 worker 也误记为失败分片。
+
 ## [0.3.1] - 2026-10-25
 
 ### 修复

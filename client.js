@@ -19,6 +19,7 @@ window.__ModuleLoader__.load({
      */
 
     const React = require('react')
+    const ReactDOM = require('react-dom')
     const h = React.createElement
 
     const API_TASKS = '/chunk-download/tasks'
@@ -164,6 +165,17 @@ window.__ModuleLoader__.load({
     }
 
     /** 把客户端状态/错误写回宿主（~/.dsh/chunk-download/ui.log），无控制台时排查用。 */
+    /** 面板用 portal 挂到 document.body：dock 槽位在 composer 内部，fixed 会被裁切/错位。 */
+    function portalPanel() {
+      const node = h(Panel, null)
+      try {
+        if (typeof document !== 'undefined' && ReactDOM && typeof ReactDOM.createPortal === 'function') {
+          return ReactDOM.createPortal(node, document.body)
+        }
+      } catch (_) {}
+      return node
+    }
+
     function report(message) {
       try {
         fetch('/chunk-download/ui-log', {
@@ -401,7 +413,7 @@ window.__ModuleLoader__.load({
           : null)
       // 面板挂在自己的子树里（position:fixed），不再占用 shell.overlay（那会盖住桌宠等悬浮层）
       const ownsPanel = s.open && s.panelHost === 'header'
-      return h(React.Fragment, null, chip, ownsPanel ? h(Panel, null) : null)
+      return h(React.Fragment, null, chip, ownsPanel ? portalPanel() : null)
     }
 
     /** 桌面侧边栏底部：一行摘要 + 迷你进度条。 */
@@ -429,7 +441,7 @@ window.__ModuleLoader__.load({
           : null,
         h('span', { className: 'cdl-row-meta' }, task ? pctText(task) : ''))
       const ownsPanel = s.open && s.panelHost === 'sidebar'
-      return h(React.Fragment, null, row, ownsPanel ? h(Panel, null) : null)
+      return h(React.Fragment, null, row, ownsPanel ? portalPanel() : null)
     }
 
     /** 输入框上方的整条下载进度（手机/桌面都在，解决"手机看不到侧边栏"）。 */
@@ -465,7 +477,7 @@ window.__ModuleLoader__.load({
               : null,
           h('button', { type: 'button', className: 'cdl-iconbtn', title: '取消', 'aria-label': '取消', onClick: () => control('cancel', task.id) }, h(IconClose, { size: 13 }))))
       const ownsPanel = s.open && s.panelHost === 'dock'
-      return h(React.Fragment, null, bar, ownsPanel ? h(Panel, null) : null)
+      return h(React.Fragment, null, bar, ownsPanel ? portalPanel() : null)
     }
 
     function TaskItem(props) {
@@ -545,14 +557,17 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------- 注册
 
     function apply(ctx) {
-      const slots = ctx.get('slots')
-      if (!slots) return
+      report('apply: start (has ctx.slots=' + Boolean(ctx && ctx.slots) + ', get=' + typeof (ctx && ctx.get) + ')')
+      const slots = ctx.slots || (ctx.get && ctx.get('slots'))
+      if (!slots) {
+        report('apply: slots service unavailable, abort')
+        return
+      }
       try {
         injectStyle()
       } catch (error) {
         report('injectStyle failed: ' + (error && error.message))
       }
-      report('apply: start')
 
       /** 逐个槽位注册：某个布局里没有这个槽位时只跳过它，不能连累其它入口。 */
       function mount(slotName, order, label, Component) {
@@ -583,6 +598,7 @@ window.__ModuleLoader__.load({
       report('apply: done')
     }
 
+    exports.inject = ['slots']
     exports.apply = apply
     // 仅供测试：格式化函数与状态仓库（生产代码不依赖）
     exports.__internal = { fmtBytes, fmtSpeed, fmtEta, ratioOf, pctText, store }
