@@ -25,7 +25,8 @@
   （暂停/继续/重试/取消/导出/清理已完成/全部暂停/全部恢复）。路由 `/chunk-download/tasks`、`/chunk-download/control` 不变。
 - **测试**：`node --test test/*.test.mjs`（8 个用例：插件注册/schema、端到端下载、批量、HTTP 路由、暂停续传、Rust probe/verify、
   客户端半身、render）；Rust `cargo test`（5 个）；Go 内核 38 个。
-- **文档**：README 功能表重写；`docs/ROADMAP.md` 记录暂缓项（视频平台解析 / 网盘登录源 / 递归下载）。
+- **文档**：README 精简重写（功能 / 速度 / 参考与致谢）；`docs/ROADMAP.md` 记录暂缓项。
+- **许可证**：`AGPL-3.0-or-later` → **MIT**（新实现为从零重写，依赖均为宽松许可或 MPL 库依赖）。
 
 ## [0.4.1] - 2026-12-17
 

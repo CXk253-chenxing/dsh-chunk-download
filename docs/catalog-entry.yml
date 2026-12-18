@@ -3,6 +3,16 @@ name: CXk253-chenxing/dsh-chunk-download
 category: tools
 description:
   en: >-
+    Multi-protocol downloader for DeepSeek Harness with a Go kernel and Rust tools: HTTP/HTTPS (auto H1/H2),
+    FTP/SFTP, Metalink, HLS (VOD + live), DASH (audio+video mux), BitTorrent, ED2K. Parallel ranges, resume,
+    mirrors, rate limit, checksum verification, proxy auto-routing, batch downloads; toolbar progress bar,
+    completion toast, header chip, sidebar entry and task panel; export to phone Download.
+  zh: >-
+    多协议下载插件（Go 内核 + Rust 工具）：HTTP/HTTPS（HTTP/1.1 与 HTTP/2 自动择优）、FTP/SFTP、Metalink、
+    HLS（VOD + 直播）、DASH（音视频合并）、BitTorrent、ED2K；分片并发、断点续传、多源镜像、限速、校验、
+    代理自动分流、批量下载；工具栏进度条、完成通知、会话标题栏胶囊、侧边栏入口与任务面板；可送进手机 Download。
+
+  en: >-
     Range-chunked downloader for DeepSeek Harness: 1-64 parallel connections, resume, SHA-256 checks,
     if-exists policy, disk preflight and batch URLs. The Web UI shows a session-header progress chip, a
     sidebar row and a task panel; finished files can be exported to the phone's Download folder. Pure

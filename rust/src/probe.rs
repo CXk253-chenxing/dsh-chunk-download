@@ -1,3 +1,4 @@
+//! SPDX-License-Identifier: MIT
 //! 协议识别 + HTTP(S) 探测（与 Go 内核 DetectProtocol/Probe 语义对齐）。
 
 use reqwest::blocking::Client;

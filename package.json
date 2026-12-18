@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Go 内核驱动的多协议下载插件：HTTP/FTP/SFTP/HLS/DASH/BT/ED2K/Metalink，分片并发、多源镜像、限速、校验、续传；工具栏进度条 + 可拖动面板",
   "author": "CXk253-chenxing",
-  "license": "AGPL-3.0-or-later",
+  "license": "MIT",
   "main": "index.js",
   "exports": {
     ".": "./index.js",

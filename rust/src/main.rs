@@ -1,3 +1,4 @@
+//! SPDX-License-Identifier: MIT
 //! dsh-dl-rs —— dsh-chunk-download 的 Rust 工具（协议探测 / 多算法校验）。
 //!
 //!   dsh-dl-rs probe <url> [--header K:V]... [--user-agent UA]

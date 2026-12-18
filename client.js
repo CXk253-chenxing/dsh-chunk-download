@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /**
  * dsh-chunk-download —— 浏览器半身（0.5.0 重写）。
  *

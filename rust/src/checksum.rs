@@ -1,3 +1,4 @@
+//! SPDX-License-Identifier: MIT
 //! 多算法校验（md5 / sha1 / sha256 / sha512）+ 校验值格式解析（与 Go 内核 parseChecksum 对齐）。
 
 use base64::Engine;

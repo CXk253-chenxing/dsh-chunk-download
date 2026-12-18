@@ -1,5 +1,5 @@
 /**
- * SPDX-License-Identifier: AGPL-3.0-or-later
+ * SPDX-License-Identifier: MIT
  * chunk-download —— DEEPSEEK_HARNESS 下载插件（宿主侧）。
  *
  * 0.5.0 起下载内核换成 Go 版 `dsh-dl`（源码 /root/dsh-dl-kernel，多协议：
