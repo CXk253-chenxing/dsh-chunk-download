@@ -23,6 +23,11 @@ connection. Runs on **Linux / macOS / Windows**; on Android it can also drop the
 > Parallelism does not help when a single connection already saturates the link. The win comes from servers that throttle
 > per connection (cloud-drive direct links, some CDNs, GitHub Releases) — there it is routinely several times faster.
 
+> **0.5.0**: the Node download engine was replaced by a Go kernel (`dsh-dl`, source `/root/dsh-dl-kernel`),
+> and protocol probe / checksum verification are Rust tools (`dsh-dl-rs`, source `rust/`). Supported now:
+> HTTP/HTTPS, FTP/FTPS, SFTP, Metalink, HLS (VOD + live), DASH (incl. A/V mux), BitTorrent, ED2K.
+> The client half was rewritten (toolbar progress bar, completion notice, header chip, sidebar entry, task panel).
+
 ## Features
 
 | | Feature | Notes |

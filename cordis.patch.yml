@@ -1,18 +1,40 @@
-# chunk-download（分片下载）bundle patch
-# 注册宿主插件：给 agent 提供 chunk_download / status / control / wait 四个工具。
+# chunk-download（下载）bundle patch
+# 注册宿主插件：给 agent 提供 chunk_download / status / control / wait / probe 五个工具。
+# 0.5.0 起内核为 Go 版 dsh-dl（HTTP/FTP/SFTP/HLS/DASH/BT/ED2K/Metalink）。
 - insert:
     - id: chunk-download
       name: 'dsh-chunk-download'
       config:
+        # 内核二进制（留空则自动找 bin/<os>-<arch>/dsh-dl → /root/dsh-dl-kernel/dsh-dl）
+        kernel: ''
+        # 内核状态目录（任务状态/分片进度）
+        stateDir: ''
+        # 默认下载目录（留空 = ~/Downloads）
+        dir: ''
         # 单任务默认并发连接数（1~64；CDN 限 IP 连接数时调低）
-        connections: 8
+        connections: 16
+        # 最小分片字节
+        minSegmentSize: 1048576
         # 同时最多跑几个任务，其余排队
         maxConcurrentTasks: 2
+        # 每 host 最大连接数（>= connections 才不限制）
+        hostLimit: 32
         # 全局限速（字节/秒），0 = 不限
         speedLimit: 0
+        # 重试次数
+        retries: 4
         # true = 下载完成后自动导出到手机 Download/DeepSeekHarness
         exportToPhone: false
         # 重启后自动续传上次没下完的任务
         autoResume: true
-        # 下载完成后发手机通知（走 3090 设备桥；桌面端自动跳过）
+        # 下载完成后发手机通知（走 3091 设备桥；没有桥自动跳过）
         notifyOnComplete: true
+        # 自动镜像前缀（autoMirror 用），如 ['https://gh-proxy.com/']
+        mirrorPrefixes: []
+        # 境外域名后缀（autoProxy 时走代理），空 = 内核内置默认
+        overseasHosts: []
+        # 注入 systemPrompt
+        promptSection: true
+        # 设备桥
+        bridgeUrl: 'http://127.0.0.1:3091'
+        bridgeHeadersFile: '/root/.dsh/.bridge_headers'

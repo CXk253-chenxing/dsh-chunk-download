@@ -1,29 +1,31 @@
 /**
  * SPDX-License-Identifier: AGPL-3.0-or-later
- * chunk-download —— DEEPSEEK_HARNESS 分片下载插件（宿主侧）。
+ * chunk-download —— DEEPSEEK_HARNESS 下载插件（宿主侧）。
  *
- * 目标：给 agent 一条"高速下载通道"。要下安装包 / 模型 / 视频 / 网盘直链时，
- * 调 chunk_download 走 Range 分片并发（1~64 连接），比 curl/wget 单连接快数倍，
- * 并支持断点续传、暂停/恢复、限速、摘要校验、完成后送进手机 Download。
- *
- * 下载内核见 lib/engine.js；浏览器半身见 client.js
- * （桌面侧边栏进度、会话标题栏进度胶囊、浮动任务面板）。
+ * 0.5.0 起下载内核换成 Go 版 `dsh-dl`（源码 /root/dsh-dl-kernel，多协议：
+ * HTTP/HTTPS、FTP/FTPS、SFTP、Metalink、HLS、DASH、BitTorrent、ED2K），
+ * 通过 NDJSON（`dsh-dl serve`）驱动。浏览器半身 client.js 未变：
+ * 工具栏进度条、会话标题栏胶囊、侧边栏入口、浮动面板。
  *
  * 注册的工具：
  *   chunk_download          新建任务（单个或批量，可阻塞等待完成）
  *   chunk_download_status   查进度 / 看队列
- *   chunk_download_control  暂停 / 恢复 / 取消 / 删除 / 导出 / 全部暂停 / 全部恢复 / 清理
+ *   chunk_download_control  暂停 / 恢复 / 取消 / 重试 / 删除 / 导出 / 全部暂停 / 全部恢复 / 清理 / 全局限速
  *   chunk_download_wait     阻塞等某个任务结束
+ *   chunk_download_probe    协议探测（协议 / 大小 / Range / ETag / 文件名）
  *
  * 注册的 HTTP 路由（供 client.js 轮询）：
  *   GET  /chunk-download/tasks     任务列表 + 汇总
  *   POST /chunk-download/control   与 control 工具等价的操作
+ *   POST /chunk-download/ui-log    客户端自检日志
  */
 
+import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import fsp from 'node:fs/promises'
-import { DownloadEngine } from './lib/engine.js'
+import { spawn } from 'node:child_process'
+import { KernelClient, resolveKernelBinary } from './lib/kernel.js'
 import { formatTaskBlock, formatTaskList, formatSpeed } from './lib/format.js'
 
 export const name = 'chunk-download'
@@ -32,14 +34,14 @@ export const name = 'chunk-download'
 export const inject = ['tools']
 
 const PROMPT_TEXT = [
-  '## 下载文件：优先用 chunk_download 分片下载插件',
-  '需要把 http(s) 直链（安装包 / 模型 / 视频 / 网盘直链 / 数据集）下到本地时，优先调用 `chunk_download`：',
-  '它用 Range 分片 + 多连接并发 + 断点续传，比 `curl`/`wget` 单连接快数倍；不要用 bash 里的 curl 硬下大文件，',
-  '`web_fetch` 只用于读网页/API 文本，不能下二进制。',
-  '- 新建：`chunk_download {url | urls[], dir?, filename?, headers?, connections?, speedLimit?, sha256?, ifExists?, export?, waitMs?}`',
-  '- 跟进：`chunk_download_status {id?}`；桌面侧边栏 / 会话标题栏也会实时显示进度',
-  '- 干预：`chunk_download_control {id, action: pause|resume|cancel|retry|remove|export}`，或 `{action: pauseAll|resumeAll|clear}`',
-  '- 需要让用户在手机「Download/DeepSeekHarness」里看到文件：建任务时给 `export: true`，或完成后 control 里 `action: export`',
+  '## 下载文件：优先用 chunk_download（Go 下载内核）',
+  '需要把 http(s)/ftp/sftp 直链、Metalink(.meta4)、HLS(.m3u8)、DASH(.mpd)、BitTorrent(.torrent/magnet)、ED2K 链接下到本地时，优先调用 `chunk_download`：',
+  '它用 Go 内核做多连接分片、断点续传、多源镜像、限速、校验、超时重试与协议解析，比 bash 里的 curl/wget 单连接快得多；',
+  '不要用 curl 硬下大文件，`web_fetch` 只用于读网页/API 文本，不能下二进制。',
+  '- 新建：`chunk_download {url | urls[], dir?, filename?, connections?, speedLimit?, checksum?, sha256?, mirrors?, autoMirror?, timeoutMs?, cleanupOnFailure?, btFiles?, btSeed?, maxBandwidth?, export?, waitMs?}`',
+  '- 跟进：`chunk_download_status {id?}`；`chunk_download_wait {id, timeoutMs?}`；`chunk_download_probe {url}`（协议探测，Rust 工具）；`chunk_download_verify {path, checksum?}`（多算法校验，Rust 工具）',
+  '- 干预：`chunk_download_control {id?, action: pause|resume|cancel|retry|remove|export|clear|pauseAll|resumeAll|limit, rate?, deleteFile?}`',
+  '- 桌面侧边栏 / 会话标题栏 / 输入框工具栏会实时显示进度；完成后可 `export: true` 或 `control {action:"export"}` 送进手机 Download/DeepSeekHarness',
 ].join('\n')
 
 const OUTPUT = {
@@ -51,51 +53,32 @@ const OUTPUT = {
   },
 }
 
-function resolveOptions(config = {}) {
-  const pick = (key, fallback) => (config[key] === undefined ? fallback : config[key])
-  const positive = (value, fallback) => {
-    const n = Number(value)
-    return Number.isFinite(n) && n > 0 ? Math.trunc(n) : fallback
-  }
-  return {
-    dir: typeof config.dir === 'string' && config.dir.trim() ? config.dir.trim() : path.join(os.homedir(), 'Downloads'),
-    stateDir: typeof config.stateDir === 'string' && config.stateDir.trim() ? config.stateDir.trim() : undefined,
-    connections: positive(pick('connections', 8), 8),
-    maxConcurrentTasks: positive(pick('maxConcurrentTasks', 2), 2),
-    speedLimit: Math.max(0, Number(pick('speedLimit', 0)) || 0),
-    retries: Number.isFinite(Number(pick('retries', 4))) ? Math.max(0, Math.trunc(Number(pick('retries', 4)))) : 4,
-    requestTimeoutMs: positive(pick('requestTimeoutMs', 20000), 20000),
-    stallTimeoutMs: positive(pick('stallTimeoutMs', 30000), 30000),
-    exportToPhone: pick('exportToPhone', false) === true,
-    autoResume: pick('autoResume', true) !== false,
-    notifyOnComplete: pick('notifyOnComplete', true) !== false,
-    bridgeUrl: typeof config.bridgeUrl === 'string' ? config.bridgeUrl : 'http://127.0.0.1:3090',
-    bridgeTokenFile: typeof config.bridgeTokenFile === 'string' ? config.bridgeTokenFile : '/root/.dsh/.bridge_token',
-  }
-}
+const TERMINAL = new Set(['completed', 'failed', 'canceled'])
 
-/** 统一控制入口：工具和 HTTP 路由共用，避免两套逻辑漂移。 */
-async function runControl(engine, { id, action, deleteFile = true }) {
-  switch (action) {
-    case 'pause':
-      return { ok: true, task: await engine.pause(id) }
-    case 'resume':
-    case 'retry':
-      return { ok: true, task: await engine.resume(id) }
-    case 'cancel':
-      return { ok: true, task: await engine.cancel(id, { deleteFile }) }
-    case 'remove':
-      return { ok: true, removed: await engine.remove(id, { deleteFile }) }
-    case 'export':
-      return { ok: true, task: await engine.exportToDevice(id) }
-    case 'pauseAll':
-      return { ok: true, ...(await engine.pauseAll()) }
-    case 'resumeAll':
-      return { ok: true, ...(await engine.resumeAll()) }
-    case 'clear':
-      return { ok: true, ...(await engine.clearFinished()) }
-    default:
-      throw new Error(`不认识的动作：${action}（可用 pause/resume/retry/cancel/remove/export/pauseAll/resumeAll/clear）`)
+function resolveOptions(config = {}) {
+  const str = (key, fallback) => (typeof config[key] === 'string' && config[key].trim() ? config[key].trim() : fallback)
+  const num = (key, fallback) => (Number.isFinite(Number(config[key])) ? Number(config[key]) : fallback)
+  const list = (key) => (Array.isArray(config[key]) ? config[key].filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()) : [])
+  return {
+    kernel: str('kernel', ''),
+    rustTool: str('rustTool', ''),
+    stateDir: str('stateDir', path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'chunk-download')),
+    dir: str('dir', path.join(os.homedir(), 'Downloads')),
+    connections: Math.max(1, Math.trunc(num('connections', 16))),
+    minSegmentSize: Math.max(1, Math.trunc(num('minSegmentSize', 1048576))),
+    // 兼容旧配置名：maxConcurrentTasks / speedLimit / autoResume
+    maxConcurrentTasks: Math.max(0, Math.trunc(num('maxConcurrentTasks', num('maxConcurrent', 2)))),
+    speedLimit: Math.max(0, Math.trunc(num('speedLimit', num('globalRate', 0)))),
+    hostLimit: Math.max(0, Math.trunc(num('hostLimit', 32))),
+    retries: Math.max(0, Math.trunc(num('retries', 4))),
+    mirrorPrefixes: list('mirrorPrefixes'),
+    overseasHosts: list('overseasHosts'),
+    exportToPhone: config.exportToPhone === true,
+    autoResume: config.autoResume !== false && config.resume !== false,
+    notifyOnComplete: config.notifyOnComplete !== false,
+    promptSection: config.promptSection !== false,
+    bridgeUrl: str('bridgeUrl', 'http://127.0.0.1:3091'),
+    bridgeHeadersFile: str('bridgeHeadersFile', '/root/.dsh/.bridge_headers'),
   }
 }
 
@@ -117,30 +100,498 @@ async function readBody(req, limit = 64 * 1024) {
   return Buffer.concat(chunks).toString('utf8')
 }
 
+/** 找 Rust 工具二进制：config.rustTool → DSH_DL_RUST_TOOL → bin/<os>-<arch>/dsh-dl-rs → rust/target/release */
+function resolveRustTool(explicit) {
+  const plat = `${process.platform === 'linux' ? 'linux' : process.platform === 'darwin' ? 'darwin' : 'win32'}-${process.arch === 'arm64' ? 'arm64' : 'x64'}`
+  const candidates = [
+    explicit,
+    process.env.DSH_DL_RUST_TOOL,
+    path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'bin', plat, process.platform === 'win32' ? 'dsh-dl-rs.exe' : 'dsh-dl-rs'),
+    '/root/dsh-chunk-download/rust/target/release/dsh-dl-rs',
+  ].filter((p) => typeof p === 'string' && p.trim())
+  for (const p of candidates) {
+    try { fs.accessSync(p, fs.constants.X_OK); return p } catch {}
+  }
+  return ''
+}
+
+/** 跑 Rust 工具子进程（异步，不阻塞宿主事件循环）。 */
+function runRust(binary, args, timeoutMs = 60000) {
+  return new Promise((resolve) => {
+    let stdout = ''
+    let stderr = ''
+    let done = false
+    const finish = (code) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      resolve({ code, stdout: stdout.trim(), stderr: stderr.trim() })
+    }
+    const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    const timer = setTimeout(() => { try { child.kill() } catch {} finish(-1) }, timeoutMs)
+    timer.unref?.()
+    child.stdout.on('data', (d) => { stdout += d })
+    child.stderr.on('data', (d) => { stderr += d })
+    child.on('error', (e) => { stderr = e?.message ?? String(e); finish(-1) })
+    child.on('close', (code) => finish(code ?? -1))
+  })
+}
+
+function parseJsonLoose(text) {
+  try { return JSON.parse(text) } catch { return null }
+}
+
+function nameFromURL(raw) {
+  try {
+    const u = new URL(raw)
+    const seg = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || '')
+    return seg || 'download.bin'
+  } catch {
+    return 'download.bin'
+  }
+}
+
+function fmtMB(n) {
+  const mb = (Number(n) || 0) / 1048576
+  return mb > 0 ? `${mb.toFixed(1)} MB` : '0 MB'
+}
+
 export function apply(ctx, config = {}) {
   const options = resolveOptions(config)
-  const logger = ctx.logger
   const log = (level, message) => {
     try {
-      if (level === 'warn') logger?.warn?.(`chunk-download: ${message}`)
-      else logger?.info?.(`chunk-download: ${message}`)
+      const fn = ctx.logger?.[level] || ctx.logger?.info
+      if (typeof fn === 'function') fn.call(ctx.logger, `chunk-download: ${message}`)
     } catch {}
   }
 
-  const engine = new DownloadEngine({ ...options, log })
-  const ready = engine.start().catch((error) => {
-    log('warn', `引擎启动失败：${error?.message ?? error}`)
-    throw error
-  })
-  ready.catch(() => {})
+  const binary = resolveKernelBinary({ kernel: options.kernel })
+  const rustTool = resolveRustTool(options.rustTool)
+  const serveArgs = []
+  if (options.maxConcurrentTasks > 0) serveArgs.push('--max-concurrent', String(options.maxConcurrentTasks))
+  if (options.hostLimit > 0) serveArgs.push('--host-limit', String(options.hostLimit))
+  if (options.speedLimit > 0) serveArgs.push('--global-rate', String(options.speedLimit))
+  if (options.autoResume) serveArgs.push('--resume')
+  for (const prefix of options.mirrorPrefixes) serveArgs.push('--mirror-prefix', prefix)
+  for (const host of options.overseasHosts) serveArgs.push('--overseas-host', host)
 
-  // 插件卸载 / HMR 时收尾：中止运行中的任务并把进度落盘
-  ctx.effect(() => () => {
-    void engine.shutdown()
+  /** 运行期状态（内核事件/列表的缓存 + 插件级隐藏/导出记录）。 */
+  const state = {
+    tasks: new Map(),
+    hidden: new Set(),
+    exportIds: new Set(),
+    exported: new Map(),
+    exportErrors: new Map(),
+    globalRate: options.speedLimit,
+  }
+  const terminalTimers = new Map()
+
+  const kernel = new KernelClient({
+    binary,
+    stateDir: options.stateDir,
+    args: serveArgs,
+    log: (level, message) => log(level, message),
+    onEvent: (ev) => handleKernelEvent(ev),
   })
 
-  // 有 systemPrompt 服务就注入一段"下载优先用本插件"的说明（短，省上下文）
-  if (config.promptSection !== false) {
+  // ---------------- 设备桥（手机通知 / 导出） ----------------
+  function bridgeHeaders() {
+    const headers = {}
+    try {
+      const raw = fs.readFileSync(options.bridgeHeadersFile, 'utf8')
+      for (const line of raw.split(/\r?\n/)) {
+        const i = line.indexOf(':')
+        if (i > 0) headers[line.slice(0, i).trim()] = line.slice(i + 1).trim()
+      }
+    } catch {}
+    return headers
+  }
+  async function bridgeCall(pathname, timeoutMs = 8000) {
+    try {
+      const res = await fetch(options.bridgeUrl + pathname, { headers: bridgeHeaders(), signal: AbortSignal.timeout(timeoutMs) })
+      const text = (await res.text()).slice(0, 500)
+      return { ok: res.ok, text }
+    } catch (error) {
+      return { ok: false, error: error?.message ?? String(error) }
+    }
+  }
+
+  async function notifyTask(task) {
+    if (!options.notifyOnComplete) return
+    try {
+      const title = task.status === 'completed' ? '下载完成' : '下载失败'
+      const text = task.status === 'completed'
+        ? `${task.filename || task.url} · ${fmtMB(task.total || task.downloaded)}`
+        : `${task.filename || task.url}${task.error ? '：' + String(task.error).slice(0, 80) : ''}`
+      await bridgeCall(`/app/notify?title=${encodeURIComponent(title)}&text=${encodeURIComponent(text)}`)
+    } catch {}
+  }
+
+  async function exportTask(id) {
+    const raw = state.tasks.get(id) || (await refresh().then((list) => list.find((t) => t.id === id)))
+    if (!raw) throw new Error(`没有这个任务：${id}`)
+    const name = raw.name || nameFromURL(raw.url)
+    const dir = raw.dir || options.dir
+    const paths = Array.isArray(raw.files) && raw.files.length ? raw.files : [path.join(dir, name)]
+    const results = []
+    for (const p of paths) {
+      const r = await bridgeCall(`/app/export?path=${encodeURIComponent(p)}`, 60000)
+      results.push({ path: p, ok: !!r.ok, text: r.text || '', error: r.error || '' })
+    }
+    const ok = results.every((r) => r.ok)
+    if (ok) {
+      state.exported.set(id, results[0]?.text || results[0]?.path || 'OK')
+      state.exportErrors.delete(id)
+    } else {
+      const err = results.filter((r) => !r.ok).map((r) => r.error || r.text || '导出失败').join('; ')
+      state.exportErrors.set(id, err)
+      throw new Error(err || '导出失败（没有设备桥或文件不存在）')
+    }
+    return snapshot(raw)
+  }
+
+  // ---------------- 任务快照（对齐旧 client.js / format.js 的字段） ----------------
+  function snapshot(t) {
+    const total = Number(t.total) || 0
+    const downloaded = Number(t.done ?? t.downloaded ?? 0) || 0
+    const speed = Number(t.speed) || 0
+    const status = t.status || 'queued'
+    const name = t.name || nameFromURL(t.url || '')
+    const dir = t.dir || options.dir
+    const segments = Array.isArray(t.segments) ? t.segments : []
+    const completedChunks = segments.filter((s) => s.complete).length
+    const progress = total > 0 ? Math.min(1, downloaded / total) : (status === 'completed' ? 1 : 0)
+    const etaSeconds = total > 0 && speed > 0 ? Math.max(0, (total - downloaded) / speed) : null
+    const mode = segments.length > 0 || t.supportsRange ? 'chunked' : 'single'
+    return {
+      id: t.id,
+      url: t.url,
+      dir,
+      path: path.join(dir, name),
+      filename: name,
+      status,
+      total,
+      downloaded,
+      speed,
+      etaSeconds,
+      progress,
+      mode,
+      connections: t.options?.connections ?? options.connections,
+      chunkCount: segments.length,
+      completedChunks,
+      error: t.error || null,
+      verification: t.verified === true
+        ? { ok: true }
+        : (t.verified === false ? { ok: false, reason: t.error || '校验失败' } : null),
+      exportedPath: state.exported.get(t.id) || null,
+      exportError: state.exportErrors.get(t.id) || null,
+      protocol: t.protocol || '',
+      mirrors: Array.isArray(t.mirrors) ? t.mirrors : [],
+      files: Array.isArray(t.files) ? t.files : [],
+      createdAt: t.createdAt || null,
+      startedAt: t.startedAt || null,
+      completedAt: t.completedAt || null,
+      speedLimit: t.options?.speedLimit ?? 0,
+      checksum: t.options?.checksum || t.options?.sha256 || '',
+      httpMode: t.options?.httpMode || '',
+    }
+  }
+
+  function summaryOf(list) {
+    const summary = { total: list.length, queued: 0, downloading: 0, paused: 0, completed: 0, failed: 0, canceled: 0, activeSpeed: 0 }
+    for (const t of list) {
+      if (summary[t.status] !== undefined) summary[t.status] += 1
+      if (t.status === 'downloading') summary.activeSpeed += Number(t.speed) || 0
+    }
+    return summary
+  }
+
+  function visibleRaw() {
+    return [...state.tasks.values()].filter((t) => !state.hidden.has(t.id))
+  }
+  function visibleSnapshots(limit) {
+    const list = visibleRaw().map(snapshot)
+    return limit > 0 ? list.slice(0, limit) : list
+  }
+  function visibleSnapshotsSorted(limit) {
+    // 与旧引擎一致：进行中在前，其余按创建时间倒序
+    const rank = (s) => (s.status === 'downloading' ? 0 : s.status === 'queued' ? 1 : s.status === 'paused' ? 2 : s.status === 'failed' ? 3 : s.status === 'canceled' ? 4 : 5)
+    const list = visibleRaw().map(snapshot).sort((a, b) => {
+      const diff = rank(a) - rank(b)
+      if (diff !== 0) return diff
+      return String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+    })
+    return limit > 0 ? list.slice(0, limit) : list
+  }
+
+  // ---------------- 内核事件 / 刷新 ----------------
+  function handleKernelEvent(ev) {
+    if (ev.ev === 'progress' && ev.id) {
+      const t = state.tasks.get(ev.id) || { id: ev.id, url: '' }
+      Object.assign(t, { id: ev.id, total: ev.total, done: ev.done, speed: ev.speed })
+      state.tasks.set(ev.id, t)
+      return
+    }
+    if (ev.ev === 'state' && ev.id) {
+      const t = state.tasks.get(ev.id) || { id: ev.id, url: '' }
+      Object.assign(t, { id: ev.id, status: ev.status, error: ev.error || '' })
+      state.tasks.set(ev.id, t)
+      if (ev.status === 'completed' || ev.status === 'failed') scheduleTerminal(ev.id)
+      return
+    }
+    if (ev.ev === 'error') return
+  }
+
+  function scheduleTerminal(id) {
+    if (terminalTimers.has(id)) return
+    const timer = setTimeout(async () => {
+      terminalTimers.delete(id)
+      try {
+        await refresh()
+        const raw = state.tasks.get(id)
+        if (!raw) return
+        if (raw.status === 'completed') {
+          if (state.exportIds.has(id)) {
+            state.exportIds.delete(id)
+            try { await exportTask(id) } catch (error) { log('warn', `自动导出失败：${error?.message ?? error}`) }
+          }
+          await notifyTask(snapshot(raw))
+        } else if (raw.status === 'failed') {
+          await notifyTask(snapshot(raw))
+        }
+      } catch {}
+    }, 300)
+    timer.unref?.()
+    terminalTimers.set(id, timer)
+  }
+
+  async function refresh() {
+    if (!kernel.ready && !kernel.child) return [...state.tasks.values()]
+    const list = await kernel.list()
+    const seen = new Set()
+    for (const t of list) {
+      const prev = state.tasks.get(t.id) || {}
+      state.tasks.set(t.id, { ...prev, ...t, speed: prev.speed ?? 0 })
+      seen.add(t.id)
+    }
+    for (const id of [...state.tasks.keys()]) if (!seen.has(id)) state.tasks.delete(id)
+    return [...state.tasks.values()]
+  }
+
+  // ---------------- 选项 / 加任务 / 等待 ----------------
+  function buildOptions(input = {}) {
+    const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+    const int = (v, d, min = 0) => {
+      const n = Number(v)
+      return Number.isFinite(n) ? Math.max(min, Math.trunc(n)) : d
+    }
+    const bool = (v) => (typeof v === 'boolean' ? v : undefined)
+    const strList = (v) => (Array.isArray(v) && v.length ? v.map(String).filter(Boolean) : undefined)
+    const o = {
+      dir: str(input.dir) || options.dir,
+      name: str(input.filename) || str(input.name),
+      connections: int(input.connections, options.connections, 1),
+      minSegmentSize: int(input.minSegmentSize, options.minSegmentSize, 1),
+      speedLimit: int(input.speedLimit, 0),
+      retries: input.retries === undefined ? options.retries : int(input.retries, options.retries),
+      sha256: str(input.sha256),
+      checksum: str(input.checksum) || str(input.sha256),
+      headers: input.headers && typeof input.headers === 'object' && !Array.isArray(input.headers) ? input.headers : undefined,
+      proxy: str(input.proxy),
+      userAgent: str(input.userAgent),
+      priority: input.priority === undefined ? undefined : int(input.priority, 0, -1000000),
+      verifyResume: bool(input.verifyResume),
+      mirrors: strList(input.mirrors),
+      timeoutMs: input.timeoutMs ? int(input.timeoutMs, 0) : undefined,
+      cleanupOnFailure: bool(input.cleanupOnFailure),
+      autoMirror: bool(input.autoMirror),
+      autoProxy: bool(input.autoProxy),
+      btFiles: Array.isArray(input.btFiles) && input.btFiles.length ? input.btFiles.map(Number).filter(Number.isFinite) : undefined,
+      btSeed: bool(input.btSeed),
+      btSeedTimeMs: input.btSeedTimeMs ? int(input.btSeedTimeMs, 0) : undefined,
+      btSeedRatio: input.btSeedRatio ? Number(input.btSeedRatio) : undefined,
+      ed2kServers: strList(input.ed2kServers),
+      maxBandwidth: input.maxBandwidth ? int(input.maxBandwidth, 0) : undefined,
+      httpMode: str(input.httpMode),
+      http2: bool(input.http2),
+    }
+    for (const key of Object.keys(o)) if (o[key] === undefined) delete o[key]
+    return o
+  }
+
+  /** 等内核把 probe 跑完（拿到 total 或进入终态），让第一次返回的快照就有 mode/分片信息。 */
+  async function waitProbed(ids, timeoutMs = 3000) {
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      await refresh()
+      const tasks = ids.map((id) => state.tasks.get(id)).filter(Boolean)
+      if (tasks.length === ids.length && tasks.every((t) => (Number(t.total) > 0) || TERMINAL.has(t.status))) return
+      if (Date.now() >= deadline) return
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  }
+
+  async function waitTask(id, timeoutMs) {
+    const deadline = Date.now() + Math.min(600000, Math.max(1000, Number(timeoutMs) || 60000))
+    for (;;) {
+      await refresh()
+      const t = state.tasks.get(id)
+      if (!t) throw new Error(`没有这个任务：${id}`)
+      if (TERMINAL.has(t.status)) return { timedOut: false, task: snapshot(t) }
+      if (Date.now() >= deadline) return { timedOut: true, task: snapshot(t) }
+      await new Promise((r) => setTimeout(r, 200))
+    }
+  }
+
+  async function addTasks(input = {}) {
+    const urls = []
+    if (Array.isArray(input.urls)) urls.push(...input.urls.map((u) => String(u ?? '').trim()).filter(Boolean))
+    if (typeof input.url === 'string' && input.url.trim()) urls.push(input.url.trim())
+    if (urls.length === 0) throw new Error('需要 url 或 urls（至少一条下载地址）')
+    if (urls.length > 50) throw new Error(`一次最多 50 条，收到 ${urls.length} 条`)
+    const opts = buildOptions(input)
+    const res = await kernel.request({ op: 'add', urls, options: opts }, 120000)
+    if (res.ev !== 'added') throw new Error(res.message || '创建任务失败')
+    const ids = Array.isArray(res.ids) && res.ids.length ? res.ids : [res.id]
+    for (const id of ids) {
+      state.hidden.delete(id)
+      if (input.export === true || options.exportToPhone) state.exportIds.add(id)
+    }
+    await waitProbed(ids)
+    return ids
+  }
+
+  // ---------------- 控制 ----------------
+  async function waitStatus(id, predicate, timeoutMs = 5000) {
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      await refresh()
+      const t = state.tasks.get(id)
+      if (!t || predicate(t)) return t
+      if (Date.now() >= deadline) return t
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  }
+
+  async function removeFiles(id, deleteFile) {
+    const t = state.tasks.get(id)
+    if (!t) return
+    const name = t.name || nameFromURL(t.url || '')
+    const dir = t.dir || options.dir
+    const targets = [path.join(dir, name + '.part')]
+    if (deleteFile) {
+      targets.push(path.join(dir, name))
+      for (const f of Array.isArray(t.files) ? t.files : []) targets.push(f)
+    }
+    for (const p of targets) await fsp.rm(p, { force: true, recursive: true }).catch(() => {})
+  }
+
+  /** 统一控制入口：工具和 HTTP 路由共用。 */
+  async function runControl({ id, action, deleteFile = true, rate } = {}) {
+    const needId = ['pause', 'resume', 'retry', 'cancel', 'remove', 'export'].includes(action)
+    if (needId && !id) throw new Error(`${action} 需要 id`)
+    switch (action) {
+      case 'pause': {
+        const res = await kernel.request({ op: 'pause', id }, 15000)
+        if (res.ev !== 'ok') throw new Error(res.message || '暂停失败')
+        const t = await waitStatus(id, (x) => x.status === 'paused', 6000)
+        return { ok: true, task: snapshot(t) }
+      }
+      case 'resume': {
+        const res = await kernel.request({ op: 'resume', id }, 15000)
+        if (res.ev !== 'ok') throw new Error(res.message || '恢复失败')
+        state.hidden.delete(id)
+        const t = await waitStatus(id, (x) => x.status === 'queued' || x.status === 'downloading' || TERMINAL.has(x.status), 3000)
+        return { ok: true, task: snapshot(t) }
+      }
+      case 'retry': {
+        const res = await kernel.request({ op: 'retry', id }, 15000)
+        if (res.ev !== 'ok') throw new Error(res.message || '重试失败')
+        state.hidden.delete(id)
+        await refresh()
+        return { ok: true, task: snapshot(state.tasks.get(id)) }
+      }
+      case 'cancel': {
+        const res = await kernel.request({ op: 'cancel', id }, 15000)
+        if (res.ev !== 'ok') throw new Error(res.message || '取消失败')
+        const t = await waitStatus(id, (x) => TERMINAL.has(x.status), 8000)
+        await removeFiles(id, false)
+        return { ok: true, task: snapshot(t) }
+      }
+      case 'remove': {
+        await refresh()
+        const t = state.tasks.get(id)
+        if (!t) throw new Error(`没有这个任务：${id}`)
+        if (!TERMINAL.has(t.status)) {
+          await kernel.request({ op: 'cancel', id }, 15000)
+          await waitStatus(id, (x) => TERMINAL.has(x.status), 8000)
+        }
+        await refresh()
+        await removeFiles(id, deleteFile)
+        state.hidden.add(id)
+        state.exported.delete(id)
+        state.exportErrors.delete(id)
+        state.exportIds.delete(id)
+        return { ok: true, removed: true, id }
+      }
+      case 'export': {
+        return { ok: true, task: await exportTask(id) }
+      }
+      case 'pauseAll': {
+        let count = 0
+        for (const t of await refresh()) {
+          if (['downloading', 'queued'].includes(t.status)) {
+            const res = await kernel.request({ op: 'pause', id: t.id }, 10000)
+            if (res.ev === 'ok') count++
+          }
+        }
+        await new Promise((r) => setTimeout(r, 200))
+        const tasks = visibleSnapshotsSorted(30)
+        return { ok: true, count, tasks, summary: summaryOf(tasks) }
+      }
+      case 'resumeAll': {
+        let count = 0
+        for (const t of await refresh()) {
+          if (['paused', 'failed'].includes(t.status)) {
+            const res = await kernel.request({ op: 'resume', id: t.id }, 10000)
+            if (res.ev === 'ok') { state.hidden.delete(t.id); count++ }
+          }
+        }
+        await new Promise((r) => setTimeout(r, 200))
+        const tasks = visibleSnapshotsSorted(30)
+        return { ok: true, count, tasks, summary: summaryOf(tasks) }
+      }
+      case 'clear': {
+        let cleared = 0
+        for (const t of await refresh()) {
+          if (TERMINAL.has(t.status) && !state.hidden.has(t.id)) {
+            state.hidden.add(t.id)
+            cleared++
+          }
+        }
+        const tasks = visibleSnapshotsSorted(30)
+        return { ok: true, cleared, tasks, summary: summaryOf(tasks) }
+      }
+      case 'limit': {
+        const value = Math.max(0, Math.trunc(Number(rate) || 0))
+        const res = await kernel.request({ op: 'limit', rate: value }, 8000)
+        if (res.ev !== 'ok') throw new Error(res.message || '设置全局限速失败')
+        state.globalRate = value
+        return { ok: true, rate: value }
+      }
+      default:
+        throw new Error(`不认识的动作：${action}（可用 pause/resume/retry/cancel/remove/export/pauseAll/resumeAll/clear/limit）`)
+    }
+  }
+
+  // ---------------- 启动内核 / 收尾 ----------------
+  ctx.effect?.(() => () => {
+    kernel.stop()
+  })
+  kernel.start()
+
+  // 有 systemPrompt 服务就注入一段"下载优先用本插件"的说明
+  if (options.promptSection) {
     ctx.inject?.(['systemPrompt'], (inner) => {
       try {
         inner.effect(() =>
@@ -152,16 +603,20 @@ export function apply(ctx, config = {}) {
     })
   }
 
-  // 浏览器半身轮询用的只读/控制接口（没有 webServer 就跳过，工具仍然可用）
+  // 浏览器半身轮询用的只读/控制接口
   ctx.inject?.(['webServer'], (inner) => {
     try {
       inner.effect(() => inner.webServer.register({
         kind: 'exact',
         path: '/chunk-download/tasks',
         handler: async (_req, res) => {
-          await ready.catch(() => {})
-          const { tasks, summary } = engine.list({ limit: 30 })
-          sendJson(res, 200, { ok: true, tasks, summary, serverTime: Date.now() })
+          try {
+            await refresh()
+            const tasks = visibleSnapshotsSorted(30)
+            sendJson(res, 200, { ok: true, tasks, summary: summaryOf(tasks), serverTime: Date.now() })
+          } catch (error) {
+            sendJson(res, 500, { ok: false, error: error?.message ?? String(error), tasks: [], summary: summaryOf([]) })
+          }
         },
       }))
       inner.effect(() => inner.webServer.register({
@@ -173,12 +628,12 @@ export function apply(ctx, config = {}) {
             return
           }
           try {
-            await ready
             const body = JSON.parse((await readBody(req)) || '{}')
-            const payload = await runControl(engine, {
-              id: body.id,
+            const payload = await runControl({
+              id: body.id ? String(body.id) : undefined,
               action: String(body.action ?? ''),
               deleteFile: body.deleteFile !== false,
+              rate: body.rate,
             })
             sendJson(res, 200, { ok: true, ...payload })
           } catch (error) {
@@ -197,8 +652,8 @@ export function apply(ctx, config = {}) {
           }
           try {
             const body = await readBody(req, 32 * 1024)
-            const file = path.join(engine.stateDir, 'ui.log')
-            await fsp.mkdir(engine.stateDir, { recursive: true })
+            const file = path.join(options.stateDir, 'ui.log')
+            await fsp.mkdir(options.stateDir, { recursive: true })
             await fsp.appendFile(file, `${new Date().toISOString()} ${body}\n`)
           } catch (error) {
             log('warn', `写 ui.log 失败：${error?.message ?? error}`)
@@ -212,118 +667,89 @@ export function apply(ctx, config = {}) {
     }
   })
 
+  // ---------------- 工具 ----------------
+  const downloadProps = {
+    url: { type: 'string', description: '下载地址（http/https/ftp/ftps/sftp/.meta4/.m3u8/.mpd/.torrent/magnet/ed2k）' },
+    urls: { type: 'array', items: { type: 'string' }, description: '批量下载：多条地址一次建任务（最多 50 条），与 url 二选一' },
+    dir: { type: 'string', description: '保存目录（绝对路径，可省略，默认 ~/Downloads）' },
+    filename: { type: 'string', description: '文件名（可省略：默认由内核探测/URL 推断）' },
+    headers: { type: 'object', additionalProperties: true, description: '额外请求头对象，如 {"referer":"https://...","cookie":"..."}（部分网盘直链必须带，否则 403）' },
+    connections: { type: 'integer', description: '并发连接数 1~64，默认 16；CDN 限 IP 连接数时调低' },
+    minSegmentSize: { type: 'integer', description: '最小分片大小（字节，默认 1MiB）' },
+    speedLimit: { type: 'integer', description: '本任务限速（字节/秒），0/省略为不限速' },
+    sha256: { type: 'string', description: '下载完成后校验 SHA-256（不匹配则任务标记失败）' },
+    checksum: { type: 'string', description: '更通用的校验：裸 hex / algo:hex / SRI（md5/sha1/sha256/sha512）' },
+    mirrors: { type: 'array', items: { type: 'string' }, description: '多源镜像 URL 列表（探测后按延迟排序，故障自动切换）' },
+    autoMirror: { type: 'boolean', description: '按内核配置的镜像前缀自动生成镜像' },
+    proxy: { type: 'string', description: '代理 URL（http://...）' },
+    autoProxy: { type: 'boolean', description: '境外走代理、境内直连（配合 proxy）' },
+    userAgent: { type: 'string', description: '自定义 User-Agent' },
+    priority: { type: 'integer', description: '优先级（大优先）' },
+    verifyResume: { type: 'boolean', description: '续传时按段 SHA-256 校验' },
+    retries: { type: 'integer', description: '重试次数（默认 4）' },
+    timeoutMs: { type: 'integer', description: '单任务超时（毫秒，0 不限）' },
+    cleanupOnFailure: { type: 'boolean', description: '失败时删除 .part（默认保留以便续传）' },
+    btFiles: { type: 'array', items: { type: 'integer' }, description: 'BT 只下这些文件下标（默认全部）' },
+    btSeed: { type: 'boolean', description: 'BT 下完做种' },
+    btSeedTimeMs: { type: 'integer', description: '做种时长 ms' },
+    btSeedRatio: { type: 'number', description: '做种分享率' },
+    ed2kServers: { type: 'array', items: { type: 'string' }, description: 'ED2K 服务器列表（默认用 server.met + KAD）' },
+    maxBandwidth: { type: 'integer', description: 'HLS/DASH 画质上限（bps，0=最高）' },
+    httpMode: { type: 'string', enum: ['auto', 'h1', 'h2'], description: 'HTTP 协议：auto（默认自动测速选 H1/H2）/ h1 / h2' },
+    export: { type: 'boolean', description: 'true = 完成后自动送进手机 Download/DeepSeekHarness' },
+    waitMs: { type: 'integer', description: '>0 时阻塞等待任务结束（毫秒，建议 ≤120000），默认 0 立即返回' },
+  }
+
   ctx.tools.register({
     name: 'chunk_download',
     description: [
-      '用 Range 分片并发把 http(s) 直链高速下载到本地（多连接 + 断点续传 + 限速 + 摘要校验）。',
-      '下载大文件（安装包 / 模型 / 视频 / 网盘直链，>5MB）时优先用本工具，比 curl 单连接快数倍。',
-      '支持一次下多个（urls）与 sha256 校验；立即返回任务信息，需要等它下完就传 waitMs。',
-      '同一 URL + 同一目标文件已存在任务时直接复用（reused=true，force=true 强制新建）。',
+      '用 Go 下载内核把文件下到本地（多连接分片、断点续传、多源镜像、限速、校验、超时重试）。',
+      '支持：http(s)（含 HTTP/2 自动择优）、FTP/FTPS、SFTP、Metalink(.meta4)、HLS（含直播）、DASH（含 A/V 合并）、BitTorrent(.torrent/magnet)、ED2K。',
+      '下载大文件（安装包 / 模型 / 视频 / 网盘直链，>5MB）时优先用本工具，比 curl 单连接快数倍；不要用 bash 里的 curl 硬下大文件。',
+      '支持一次下多个（urls，最多 50）与校验；立即返回任务信息，需要等它下完就传 waitMs。',
+      '同名文件已存在时自动改名（name (1).ext），不会覆盖。',
     ].join('\n'),
-    parameters: {
-      type: 'object',
-      properties: {
-        url: { type: 'string', description: 'http/https 直链（与 urls 二选一）' },
-        urls: {
-          type: 'array',
-          items: { type: 'string' },
-          description: '批量下载：多条直链一次建任务（最多 20 条），与 url 二选一',
-        },
-        dir: { type: 'string', description: '保存目录（绝对路径，可省略，默认 ~/Downloads）' },
-        filename: { type: 'string', description: '文件名（可省略：优先 Content-Disposition，其次 URL 末段）' },
-        headers: {
-          type: 'object',
-          additionalProperties: true,
-          description: '额外请求头对象，如 {"referer":"https://...","cookie":"..."}（部分网盘直链必须带，否则 403）',
-        },
-        connections: { type: 'integer', description: '并发连接数 1~64，默认 8；CDN 限 IP 连接数时调低' },
-        speedLimit: { type: 'integer', description: '本任务限速（字节/秒），0/省略为不限速' },
-        sha256: { type: 'string', description: '下载完成后校验 SHA-256（不匹配则任务标记失败）' },
-        ifExists: {
-          type: 'string',
-          enum: ['overwrite', 'skip', 'rename'],
-          description: '同名文件策略：overwrite 覆盖（默认）/ skip 跳过 / rename 另存为 name (1).ext',
-        },
-        deleteOnMismatch: { type: 'boolean', description: 'sha256 校验失败时删除坏文件（默认保留）' },
-        export: { type: 'boolean', description: 'true = 完成后自动送进手机 Download/DeepSeekHarness' },
-        waitMs: { type: 'integer', description: '>0 时阻塞等待任务结束（毫秒，建议 ≤120000），默认 0 立即返回' },
-        force: { type: 'boolean', description: 'true = 即使已有同目标任务也新建一个' },
-      },
-      additionalProperties: false,
-    },
+    parameters: { type: 'object', properties: downloadProps, additionalProperties: false },
     output: OUTPUT,
     async execute(args = {}) {
-      await ready
       const urls = []
-      if (Array.isArray(args.urls)) {
-        for (const item of args.urls) {
-          const value = String(item ?? '').trim()
-          if (value) urls.push(value)
-        }
-      }
+      if (Array.isArray(args.urls)) urls.push(...args.urls.map((u) => String(u ?? '').trim()).filter(Boolean))
       if (urls.length === 0 && args.url) urls.push(String(args.url).trim())
-      if (urls.length === 0) throw new Error('需要 url 或 urls（至少一条 http/https 直链）')
-      if (urls.length > 20) throw new Error(`一次最多 20 条，收到 ${urls.length} 条`)
+      if (urls.length === 0) throw new Error('需要 url 或 urls（至少一条下载地址）')
+      if (urls.length > 50) throw new Error(`一次最多 50 条，收到 ${urls.length} 条`)
 
-      const results = []
-      for (const [index, target] of urls.entries()) {
-        try {
-          const snapshot = await engine.addTask({
-            url: target,
-            dir: args.dir,
-            filename: urls.length === 1 ? args.filename : undefined,
-            headers: args.headers,
-            connections: args.connections,
-            speedLimit: args.speedLimit,
-            export: args.export === true,
-            force: args.force === true,
-            sha256: args.sha256,
-            ifExists: args.ifExists,
-            deleteOnMismatch: args.deleteOnMismatch === true,
-          })
-          results.push({ ok: true, task: snapshot })
-        } catch (error) {
-          results.push({ ok: false, url: target, error: error?.message ?? String(error) })
-        }
-        if (urls.length > 1 && index < urls.length - 1) await new Promise((r) => setTimeout(r, 80))
-      }
+      const ids = await addTasks({ ...args, url: undefined, urls: urls.length === 1 ? undefined : urls, ...(urls.length === 1 ? { url: urls[0] } : {}) })
+      const tasks = ids.map((id) => state.tasks.get(id)).filter(Boolean)
 
       if (urls.length === 1) {
-        const first = results[0]
-        if (!first.ok) throw new Error(first.error)
-        const snapshot = first.task
-        if (snapshot?.skipped) {
-          return {
-            ok: true,
-            skipped: true,
-            task: snapshot,
-            text: `文件已存在，按 ifExists=skip 跳过：${snapshot.path}`,
-          }
-        }
+        const id = ids[0]
         const waitMs = Number(args.waitMs) || 0
-        if (waitMs > 0 && snapshot.status !== 'completed') {
-          const result = await engine.waitFor(snapshot.id, { timeoutMs: Math.min(600000, waitMs) })
-          const task = result.task
+        if (waitMs > 0) {
+          const result = await waitTask(id, waitMs)
           return {
-            ok: task.status === 'completed' && task.verification?.ok !== false,
+            ok: result.task.status === 'completed' && result.task.verification?.ok !== false,
             timedOut: result.timedOut,
-            task,
-            text: `${result.timedOut ? '等待超时，任务仍在后台继续。\n' : ''}${formatTaskBlock(task)}`,
+            task: result.task,
+            text: `${result.timedOut ? '等待超时，任务仍在后台继续。\n' : ''}${formatTaskBlock(result.task)}`,
           }
         }
+        if (!tasks[0]) throw new Error('任务创建后丢失')
         return {
           ok: true,
-          task: snapshot,
-          text: `${snapshot.reused ? '已复用同一直链的现有任务。\n' : ''}${formatTaskBlock(snapshot)}\n\n进度可在桌面侧边栏 / 会话标题栏看到，也可用 chunk_download_status 查询。`,
+          task: snapshot(tasks[0]),
+          text: `${formatTaskBlock(snapshot(tasks[0]))}\n\n进度可在桌面侧边栏 / 会话标题栏看到，也可用 chunk_download_status 查询。`,
         }
       }
 
-      const lines = [`已提交 ${results.filter((r) => r.ok).length}/${results.length} 个下载任务：`]
-      results.forEach((item, index) => {
-        if (item.ok) lines.push(`  ${index + 1}. ✔ ${item.task.filename}  →  ${item.task.path}`)
-        else lines.push(`  ${index + 1}. ✖ ${item.url}  —  ${item.error}`)
+      const lines = [`已提交 ${ids.length}/${urls.length} 个下载任务：`]
+      const results = []
+      ids.forEach((id, index) => {
+        const t = state.tasks.get(id)
+        const snap = t ? snapshot(t) : null
+        results.push(snap)
+        lines.push(snap ? `  ${index + 1}. ✔ ${snap.filename}  →  ${snap.path}` : `  ${index + 1}. ✔ ${id}`)
       })
-      return { ok: results.every((r) => r.ok), tasks: results.map((r) => r.task ?? r), text: lines.join('\n') }
+      return { ok: true, ids, tasks: results, text: lines.join('\n') }
     },
     presentCall(args) {
       const label = Array.isArray(args?.urls) && args.urls.length > 0 ? `${args.urls.length} 个链接` : (args?.url ?? '')
@@ -333,7 +759,7 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'chunk_download_status',
-    description: '查看分片下载任务的进度 / 速度 / 剩余时间 / 队列；给 id 看单个详情，不给则看全部任务汇总。',
+    description: '查看下载任务的进度 / 速度 / 剩余时间 / 队列；给 id 看单个详情，不给则看全部任务汇总。',
     parameters: {
       type: 'object',
       properties: {
@@ -344,15 +770,17 @@ export function apply(ctx, config = {}) {
     },
     output: OUTPUT,
     async execute(args = {}) {
-      await ready
       if (args.id) {
-        const task = engine.get(String(args.id))
-        if (!task) throw new Error(`没有这个任务：${args.id}`)
-        const snapshot = engine.snapshot(task)
-        return { ok: true, task: snapshot, text: formatTaskBlock(snapshot) }
+        await refresh()
+        const t = state.tasks.get(String(args.id))
+        if (!t) throw new Error(`没有这个任务：${args.id}`)
+        const snap = snapshot(t)
+        return { ok: true, task: snap, text: formatTaskBlock(snap) }
       }
       const limit = Number(args.limit) > 0 ? Math.min(200, Math.trunc(Number(args.limit))) : 20
-      const { tasks, summary } = engine.list({ limit })
+      await refresh()
+      const tasks = visibleSnapshotsSorted(limit)
+      const summary = summaryOf(tasks)
       return { ok: true, tasks, summary, text: formatTaskList(tasks, { summary }) }
     },
   })
@@ -360,40 +788,41 @@ export function apply(ctx, config = {}) {
   ctx.tools.register({
     name: 'chunk_download_control',
     description: [
-      '控制分片下载任务：',
-      'pause 暂停 / resume 恢复 / cancel 取消并删 .part / retry 重试失败任务 / remove 删除任务记录 / export 送进手机；',
-      'pauseAll 全部暂停 / resumeAll 全部恢复 / clear 清理已完成记录（不删文件）。',
+      '控制下载任务：',
+      'pause 暂停 / resume 恢复 / cancel 取消（默认删 .part）/ retry 重试失败或取消的任务 / remove 删除任务记录（默认连文件一起删）/ export 送进手机；',
+      'pauseAll 全部暂停 / resumeAll 全部恢复 / clear 清理已结束记录（不删文件）/ limit 设置全局限速（rate 字节/秒，0 不限）。',
     ].join(' '),
     parameters: {
       type: 'object',
       properties: {
-        id: { type: 'string', description: '任务 id（pauseAll/resumeAll/clear 时可省略）' },
+        id: { type: 'string', description: '任务 id（pauseAll/resumeAll/clear/limit 时可省略）' },
         action: {
           type: 'string',
-          enum: ['pause', 'resume', 'retry', 'cancel', 'remove', 'export', 'pauseAll', 'resumeAll', 'clear'],
+          enum: ['pause', 'resume', 'retry', 'cancel', 'remove', 'export', 'pauseAll', 'resumeAll', 'clear', 'limit'],
           description: '要执行的动作',
         },
-        deleteFile: { type: 'boolean', description: 'cancel/remove 时是否连本地文件一起删，默认 true' },
+        deleteFile: { type: 'boolean', description: 'cancel 时删 .part；remove 时连文件一起删（默认 true）' },
+        rate: { type: 'integer', description: 'limit 时：全局限速 字节/秒（0 不限）' },
       },
       required: ['action'],
       additionalProperties: false,
     },
     output: OUTPUT,
     async execute(args = {}) {
-      await ready
       const action = String(args.action ?? '')
-      const needsId = ['pause', 'resume', 'retry', 'cancel', 'remove', 'export'].includes(action)
-      if (needsId && !args.id) throw new Error(`${action} 需要 id`)
-      const payload = await runControl(engine, {
+      const payload = await runControl({
         id: args.id ? String(args.id) : undefined,
         action,
         deleteFile: args.deleteFile !== false,
+        rate: args.rate,
       })
-      const task = payload.task
       if (Array.isArray(payload.tasks)) {
         return { ...payload, text: formatTaskList(payload.tasks, { summary: payload.summary }) }
       }
-      return { ...payload, text: task ? formatTaskBlock(task) : `已完成操作：${action}` }
+      if (action === 'remove') return { ...payload, text: `已删除任务记录 ${args.id}${args.deleteFile !== false ? '（含文件）' : ''}` }
+      if (action === 'limit') return { ...payload, text: payload.rate > 0 ? `全局限速已设为 ${formatSpeed(payload.rate)}` : '已取消全局限速' }
+      if (payload.task) return { ...payload, text: formatTaskBlock(payload.task) }
+      return { ...payload, text: `已完成操作：${action}` }
     },
   })
 
@@ -411,19 +840,86 @@ export function apply(ctx, config = {}) {
     },
     output: OUTPUT,
     async execute(args = {}) {
-      await ready
       const timeout = Math.min(600000, Math.max(1000, Number(args.timeoutMs) || 60000))
-      const result = await engine.waitFor(String(args.id ?? ''), { timeoutMs: timeout })
-      const task = result.task
+      const result = await waitTask(String(args.id ?? ''), timeout)
       const head = result.timedOut ? `等待超时（${timeout}ms），任务仍在后台。` : '任务已结束。'
       return {
-        ok: task.status === 'completed' && task.verification?.ok !== false,
+        ok: result.task.status === 'completed' && result.task.verification?.ok !== false,
         timedOut: result.timedOut,
-        task,
-        text: `${head}\n${formatTaskBlock(task)}`,
+        task: result.task,
+        text: `${head}\n${formatTaskBlock(result.task)}`,
       }
     },
   })
 
-  log('info', `插件已加载：默认 ${options.connections} 连接，下载目录 ${options.dir}，限速 ${options.speedLimit ? formatSpeed(options.speedLimit) : '不限'}`)
+  ctx.tools.register({
+    name: 'chunk_download_probe',
+    description: '协议探测（Rust 工具）：识别链接协议（http/https/ftp/sftp/hls/dash/torrent/magnet/metalink/ed2k 等），http(s) 还会返回大小、是否支持 Range、ETag、文件名。',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string' },
+        headers: { type: 'object', additionalProperties: true, description: '探测时带的请求头（可选）' },
+        userAgent: { type: 'string', description: '探测时自定义 User-Agent（可选）' },
+      },
+      required: ['url'],
+      additionalProperties: false,
+    },
+    output: OUTPUT,
+    async execute(args = {}) {
+      if (rustTool) {
+        const argv = ['probe', String(args.url ?? '')]
+        if (args.headers && typeof args.headers === 'object') {
+          for (const [k, v] of Object.entries(args.headers)) argv.push('--header', `${k}: ${v}`)
+        }
+        if (typeof args.userAgent === 'string' && args.userAgent) argv.push('--user-agent', args.userAgent)
+        const r = await runRust(rustTool, argv, 45000)
+        const parsed = parseJsonLoose(r.stdout)
+        if (parsed) return { ok: r.code === 0, tool: 'rust', result: parsed, text: r.stdout }
+        return { ok: false, tool: 'rust', text: (r.stderr || r.stdout || 'Rust probe 无输出').slice(0, 2000) }
+      }
+      // 没有 Rust 工具时回退到 Go 内核的 detect
+      if (!binary) return { ok: false, text: '找不到内核/Rust 工具二进制' }
+      const result = await kernel.detect(String(args.url ?? ''))
+      return { ok: result.ok, tool: 'go', text: result.text }
+    },
+  })
+
+  ctx.tools.register({
+    name: 'chunk_download_verify',
+    description: '校验本地文件（Rust 工具）：计算多算法摘要（md5/sha1/sha256/sha512），或用给定校验值核对（裸 hex / algo:hex / SRI base64）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: '本地文件绝对路径' },
+        checksum: { type: 'string', description: '可选：校验值（裸 hex / algo:hex / SRI），给了就是核对，不给就是计算摘要' },
+        algo: { type: 'string', enum: ['md5', 'sha1', 'sha256', 'sha512'], description: '只计算摘要时的算法（默认 sha256）' },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+    output: OUTPUT,
+    async execute(args = {}) {
+      const target = String(args.path ?? '')
+      if (!target) throw new Error('需要 path')
+      if (!rustTool) throw new Error('找不到 Rust 工具 dsh-dl-rs')
+      if (typeof args.checksum === 'string' && args.checksum.trim()) {
+        const r = await runRust(rustTool, ['verify', target, '--checksum', args.checksum.trim(), '--json'], 120000)
+        const parsed = parseJsonLoose(r.stdout)
+        if (parsed) {
+          return { ok: r.code === 0 && parsed.ok === true, tool: 'rust', result: parsed, text: r.stdout }
+        }
+        return { ok: false, tool: 'rust', text: (r.stderr || r.stdout || '校验失败').slice(0, 1000) }
+      }
+      const algo = ['md5', 'sha1', 'sha256', 'sha512'].includes(String(args.algo)) ? String(args.algo) : 'sha256'
+      const r = await runRust(rustTool, ['checksum', target, '--algo', algo, '--json'], 120000)
+      const parsed = parseJsonLoose(r.stdout)
+      if (parsed) {
+        return { ok: r.code === 0, tool: 'rust', result: parsed, text: `${algo} ${target}\n${parsed.value || ''}` }
+      }
+      return { ok: false, tool: 'rust', text: (r.stderr || r.stdout || '计算摘要失败').slice(0, 1000) }
+    },
+  })
+
+  log('info', `插件已加载（Go 内核 ${binary || '未找到'}）：默认 ${options.connections} 连接，下载目录 ${options.dir}，同时 ${options.maxConcurrentTasks || '不限'} 个任务，限速 ${options.speedLimit ? formatSpeed(options.speedLimit) : '不限'}`)
 }

@@ -1,0 +1,170 @@
+//! dsh-dl-rs —— dsh-chunk-download 的 Rust 工具（协议探测 / 多算法校验）。
+//!
+//!   dsh-dl-rs probe <url> [--header K:V]... [--user-agent UA]
+//!   dsh-dl-rs checksum <file> [--algo sha256|md5|sha1|sha512] [--json]
+//!   dsh-dl-rs verify <file> --checksum <spec> [--json]
+//!   dsh-dl-rs version
+
+mod checksum;
+mod probe;
+
+use std::process::ExitCode;
+
+fn usage() -> ExitCode {
+    eprintln!("usage: dsh-dl-rs <probe|checksum|verify|version> ...");
+    ExitCode::from(2)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(cmd) = args.first().map(String::as_str) else {
+        return usage();
+    };
+    match cmd {
+        "probe" => cmd_probe(&args[1..]),
+        "checksum" => cmd_checksum(&args[1..]),
+        "verify" => cmd_verify(&args[1..]),
+        "version" | "--version" | "-V" => {
+            println!("dsh-dl-rs {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        _ => usage(),
+    }
+}
+
+fn cmd_probe(args: &[String]) -> ExitCode {
+    let mut url: Option<String> = None;
+    let mut headers: Vec<(String, String)> = Vec::new();
+    let mut ua: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--header" => {
+                i += 1;
+                if let Some(kv) = args.get(i).and_then(|v| v.split_once(':')) {
+                    headers.push((kv.0.trim().to_string(), kv.1.trim().to_string()));
+                }
+            }
+            "--user-agent" => {
+                i += 1;
+                ua = args.get(i).cloned();
+            }
+            other if !other.starts_with('-') && url.is_none() => url = Some(other.to_string()),
+            other => {
+                eprintln!("unknown argument: {other}");
+                return ExitCode::from(2);
+            }
+        }
+        i += 1;
+    }
+    let Some(url) = url else {
+        eprintln!("probe: missing url");
+        return ExitCode::from(2);
+    };
+    let (out, ok) = probe::run_probe(&url, &headers, ua.as_deref());
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_else(|_| "{}".into()));
+    if ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
+}
+
+fn cmd_checksum(args: &[String]) -> ExitCode {
+    let mut file: Option<String> = None;
+    let mut algo = String::from("sha256");
+    let mut json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--algo" => {
+                i += 1;
+                algo = args.get(i).cloned().unwrap_or_default().to_ascii_lowercase();
+            }
+            "--json" => json = true,
+            other if !other.starts_with('-') && file.is_none() => file = Some(other.to_string()),
+            other => {
+                eprintln!("unknown argument: {other}");
+                return ExitCode::from(2);
+            }
+        }
+        i += 1;
+    }
+    let Some(file) = file else {
+        eprintln!("checksum: missing file");
+        return ExitCode::from(2);
+    };
+    match checksum::hash_file(&file, &algo) {
+        Ok(value) => {
+            if json {
+                let out = serde_json::json!({ "path": file, "algo": algo, "value": value });
+                println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            } else {
+                println!("{value}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("{err}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_verify(args: &[String]) -> ExitCode {
+    let mut file: Option<String> = None;
+    let mut spec_raw: Option<String> = None;
+    let mut json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--checksum" => {
+                i += 1;
+                spec_raw = args.get(i).cloned();
+            }
+            "--json" => json = true,
+            other if !other.starts_with('-') && file.is_none() => file = Some(other.to_string()),
+            other => {
+                eprintln!("unknown argument: {other}");
+                return ExitCode::from(2);
+            }
+        }
+        i += 1;
+    }
+    let (Some(file), Some(spec_raw)) = (file, spec_raw) else {
+        eprintln!("verify: usage: verify <file> --checksum <spec>");
+        return ExitCode::from(2);
+    };
+    let spec = match checksum::parse_spec(&spec_raw) {
+        Ok(Some(s)) => s,
+        Ok(None) => {
+            eprintln!("verify: empty checksum");
+            return ExitCode::from(2);
+        }
+        Err(err) => {
+            eprintln!("verify: {err}");
+            return ExitCode::from(2);
+        }
+    };
+    match checksum::hash_file(&file, &spec.algo) {
+        Ok(actual) => {
+            let ok = actual == spec.value;
+            let out = serde_json::json!({
+                "ok": ok,
+                "path": file,
+                "algo": spec.algo,
+                "expected": spec.value,
+                "actual": actual,
+                "checkedBy": "rust",
+            });
+            if json {
+                println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            } else if ok {
+                println!("OK {} {} {actual}", spec.algo, file);
+            } else {
+                println!("MISMATCH {} {file}\n  expected {}\n  actual   {actual}", spec.algo, spec.value);
+            }
+            if ok { ExitCode::SUCCESS } else { ExitCode::from(2) }
+        }
+        Err(err) => {
+            eprintln!("{err}");
+            ExitCode::from(1)
+        }
+    }
+}

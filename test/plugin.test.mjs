@@ -110,7 +110,7 @@ function createFakeContext() {
   return { ctx, tools, promptSections, routes, dispose: async () => { for (const fn of disposers.reverse()) await fn() } }
 }
 
-test('插件注册：四个工具 + 合法 schema + 系统提示词', async () => {
+test('插件注册：六个工具 + 合法 schema + 系统提示词', async () => {
   assert.equal(pluginName, 'chunk-download')
   assert.deepEqual(inject, ['tools'])
 
@@ -120,7 +120,9 @@ test('插件注册：四个工具 + 合法 schema + 系统提示词', async () =
     assert.deepEqual([...tools.keys()].sort(), [
       'chunk_download',
       'chunk_download_control',
+      'chunk_download_probe',
       'chunk_download_status',
+      'chunk_download_verify',
       'chunk_download_wait',
     ])
     for (const tool of tools.values()) {
@@ -133,12 +135,11 @@ test('插件注册：四个工具 + 合法 schema + 系统提示词', async () =
     }
     const downloadSchema = tools.get('chunk_download').parameters
     assert.equal(downloadSchema.required, undefined, 'url / urls 二选一，不能硬性 required')
-    for (const key of ['url', 'urls', 'sha256', 'ifExists', 'dir', 'connections', 'waitMs']) {
+    for (const key of ['url', 'urls', 'sha256', 'checksum', 'dir', 'connections', 'waitMs', 'mirrors', 'autoMirror', 'httpMode', 'btFiles', 'ed2kServers']) {
       assert.ok(downloadSchema.properties[key], `缺少参数 ${key}`)
     }
-    assert.deepEqual(downloadSchema.properties.ifExists.enum, ['overwrite', 'skip', 'rename'])
     assert.deepEqual(tools.get('chunk_download_control').parameters.properties.action.enum, [
-      'pause', 'resume', 'retry', 'cancel', 'remove', 'export', 'pauseAll', 'resumeAll', 'clear',
+      'pause', 'resume', 'retry', 'cancel', 'remove', 'export', 'pauseAll', 'resumeAll', 'clear', 'limit',
     ])
 
     assert.equal(promptSections.length, 1, '应注入一段"优先用本插件下载"的系统提示')
@@ -220,8 +221,8 @@ test('批量下载：urls 一次建多个任务', async () => {
 })
 
 test('HTTP 接口：GET /tasks 与 POST /control', async () => {
-  const payload = makePayload(256 * 1024)
-  const server = await startFileServer({ payload })
+  const payload = makePayload(4 * 1024 * 1024)
+  const server = await startFileServer({ payload, chunkDelayMs: 4 })
   const root = await makeTempDir()
   const { ctx, tools, routes, dispose } = createFakeContext()
   apply(ctx, {
@@ -274,7 +275,7 @@ test('端到端：control 暂停 → 状态 paused → resume 续传完成', asy
 
     const paused = await control.execute({ id: started.task.id, action: 'pause' })
     assert.equal(paused.task.status, 'paused')
-    assert.ok(paused.task.completedChunks > 0, '暂停时应已有完整分片落盘')
+    assert.ok(paused.task.downloaded > 0, '暂停时应已下载了一部分')
 
     const resumed = await control.execute({ id: started.task.id, action: 'resume' })
     assert.ok(['queued', 'downloading'].includes(resumed.task.status))
@@ -288,6 +289,39 @@ test('端到端：control 暂停 → 状态 paused → resume 续传完成', asy
     const removed = await control.execute({ id: started.task.id, action: 'remove', deleteFile: true })
     assert.equal(removed.ok, true)
     await assert.rejects(fsp.access(path.join(root, 'out', 'pause.bin')))
+  } finally {
+    await dispose()
+    await server.close()
+  }
+})
+
+test('Rust 工具：chunk_download_probe 与 chunk_download_verify', async () => {
+  const payload = makePayload(128 * 1024)
+  const server = await startFileServer({ payload })
+  const root = await makeTempDir()
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), connections: 2, notifyOnComplete: false })
+  try {
+    const probed = await tools.get('chunk_download_probe').execute({ url: server.url })
+    assert.equal(probed.tool, 'rust')
+    assert.equal(probed.ok, true)
+    assert.equal(probed.result.protocol, 'http')
+    assert.equal(probed.result.total, payload.length)
+    assert.equal(probed.result.supportsRange, true)
+
+    const file = path.join(root, 'verify.bin')
+    await fsp.writeFile(file, payload)
+    const verify = tools.get('chunk_download_verify')
+    const ok = await verify.execute({ path: file, checksum: `sha256:${sha256(payload)}` })
+    assert.equal(ok.ok, true)
+    assert.equal(ok.result.ok, true)
+    const bad = await verify.execute({ path: file, checksum: 'sha256:' + '0'.repeat(64) })
+    assert.equal(bad.ok, false)
+    assert.equal(bad.result.ok, false)
+    const digest = await verify.execute({ path: file, algo: 'md5' })
+    assert.equal(digest.ok, true)
+    assert.equal(digest.result.algo, 'md5')
+    assert.equal(digest.result.value.length, 32)
   } finally {
     await dispose()
     await server.close()

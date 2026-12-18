@@ -18,9 +18,13 @@
 
 ***
 
-在手机上的 DEEPSEEK_HARNESS 里让 Agent 下大文件：**Range 分片并发 + 断点续传**，断了接着下，
-下完直接落在 `Download/DeepSeekHarness`；桌面端有侧边栏进度与会话标题栏胶囊。
-纯 Node 实现，**不用装 aria2 / curl 二进制**。
+在手机上的 DEEPSEEK_HARNESS 里让 Agent 下文件：**Go 下载内核**（`dsh-dl`，分片并发 / 多源 / 断点续传 / 限速 / 校验 / 协议解析）
++ **Rust 工具**（`dsh-dl-rs`，协议探测 / 多算法校验）。下完直接落在 `Download/DeepSeekHarness`；
+桌面端有工具栏进度条、侧边栏入口、会话标题栏胶囊和浮动面板。**不用装 aria2 / curl 二进制**。
+
+> **0.5.0 架构**：下载内核从纯 Node 引擎换成 Go 版 `dsh-dl`（源码 `/root/dsh-dl-kernel`，`dsh-dl serve` 走 NDJSON），
+> 协议探测与校验拆成 Rust 工具 `dsh-dl-rs`（源码 `rust/`，二进制 `bin/<os>-<arch>/dsh-dl-rs`）。
+> 浏览器半身（`client.js`）在 0.5.0 重写：只保留工具栏进度条、完成通知、标题栏胶囊、侧边栏入口和任务面板。
 
 ## 适合谁
 
@@ -28,34 +32,31 @@
 | --- | --- | --- |
 | ✅ | 手机上让 Agent 下安装包 / 模型 / 视频 / 网盘直链 | 下完一键进「下载」，推送通知栏 |
 | ✅ | 服务端**对单连接限速**（网盘直链、部分 CDN、GitHub Releases） | 多连接聚合，实测约 ×2.4 |
-| ✅ | 不想装 aria2 / curl 二进制（macOS、ARM 服务器、手机容器） | 纯 Node，无原生依赖 |
-| ❌ | HLS(m3u8) / 磁力 / BT | 不支持 |
+| ✅ | 不想装 aria2 / curl 二进制（macOS、ARM 服务器、手机容器） | 自带 Go 内核 + Rust 工具二进制 |
+| ✅ | 要下 HLS / DASH / BT / ED2K / FTP / SFTP / Metalink | 内核支持（见下方功能表） |
 | ❌ | 单连接已经跑满带宽 | 并行不会更快，与单线程持平（见[实测](#实测)） |
-| ❌ | 想要网盘分享链接解析 | 那是另一类插件，需要各平台登录态 |
+| ❌ | 视频平台 / 网盘分享链接解析、递归下载 | 留到后续（见 [docs/ROADMAP.md](docs/ROADMAP.md)） |
 
 ## 功能
 
 | | 能力 | 说明 |
 | --- | --- | --- |
-| 🚀 | **Range 分片并发** | 1~64 条连接按 `bytes=x-y` 并行拉取，片数与分片策略见[原理](docs/how-it-works.md) |
-| ⏯ | **断点续传** | 已完成分片位图 + 分片计划签名落盘，进程重启后能接着下 |
-| ⏸ | **暂停 / 恢复 / 取消** | 运行中随时干预，暂停保留 `.part`，取消可连文件一起删 |
-| 🧮 | **任务队列** | 同时跑 N 个任务（默认 2），其余排队；FIFO 调度 |
-| 🐢 | **全局限速 + 单任务限速** | 令牌桶实现，所有连接合计不超设定速率 |
-| 🧹 | **失败分片清理** | 某片重试用尽后清零该区间并记入 `failedChunks`，其它分片照旧保留，恢复时只补失败片 |
-| 🛡 | **严格校验** | `Content-Range` 与请求必须匹配、实收字节数必须等于区间、文件大小变化即报错 |
-| 🔀 | **自动回退单流** | 服务端忽略 Range（返回 200）或响应被 gzip 压缩时，自动退回单流下载，绝不写花文件 |
-| 🕵️ | **停滞看门狗** | 单请求 30s 没数据即掐断重试，慢连接不拖死整个任务 |
-| 📊 | **实时进度** | 桌面侧边栏 + 会话标题栏胶囊 + 浮动面板；工具侧也有进度条 / 速度 / ETA / 分片数 |
-| ✅ | **SHA-256 校验** | 传 `sha256`，下完逐字节核对；不匹配置为失败，可选删坏文件 |
-| 🗂 | **同名策略** | `ifExists: overwrite / skip / rename`（另存为 `name (1).ext`） |
-| 💽 | **磁盘预检** | 远端给了大小、本地空间不足时，开下前就拒绝 |
-| 📦 | **批量下载** | 一次 `urls` 提交多条，逐条给出结果，一条失败不影响其余 |
-| 🔔 | **完成通知** | 手机端走 3090 设备桥发通知栏消息；桌面端自动跳过 |
-| 📱 | **送进手机 Download** | 完成后通过 DSH 设备桥导出到 `Download/DeepSeekHarness` |
-| 🔁 | **同链接去重** | 同一 URL + 同一目标文件已有任务时直接复用，不重复下载 |
-| 🖥 | **跨平台** | Linux / macOS / Windows，Node ≥20；纯 Node 实现，无原生依赖 |
-| 🧩 | **零依赖** | 只用 Node 内置模块，不需要 `npm install` 任何东西 |
+| 🌐 | **多协议** | HTTP/HTTPS（HTTP/1.1 与 HTTP/2 自动测速择优）、FTP/FTPS、SFTP、Metalink(.meta4)、HLS（VOD+直播、AES-128）、DASH（SegmentTemplate/List/Base、`$Time$`、A/V 双轨 + ffmpeg 合并）、BitTorrent（.torrent/magnet、选择文件、做种）、ED2K（server.met + KAD） |
+| 🚀 | **Range 分片并发** | 默认 16 连接（1~64 可调，`--conn 32` 等）；千兆实测 92MB 文件 14–23 MB/s |
+| ⏯ | **断点续传** | 分段状态 + 分片 hash 落盘，进程重启后接着下；可选按段 SHA-256 校验（`verifyResume`） |
+| 🪞 | **多源镜像** | `mirrors[]` 按实测延迟排序、故障切换；`autoMirror` 按配置前缀自动生成镜像；Metalink 首源失效自动回退 |
+| ⏸ | **暂停 / 恢复 / 取消 / 重试** | 暂停保留 `.part`，取消默认删 `.part`，失败/取消可重试 |
+| 🧮 | **任务队列** | 同时跑 N 个任务（默认 2），其余排队；支持优先级 |
+| 🐢 | **全局限速 + 单任务限速** | 令牌桶；HTTP 系 + HLS/DASH + BT 均生效；`control {action:"limit"}` 可热改 |
+| 🛡 | **多算法校验** | `sha256` / `checksum`（md5/sha1/sha256/sha512，裸 hex / `algo:hex` / SRI base64）；另有 Rust 工具 `chunk_download_verify` 可校验任意本地文件 |
+| 🔀 | **单流回退** | 服务端不支持 Range 时自动单流下载；续传时 ETag/Last-Modified 变化自动重下 |
+| 💽 | **超时 / 重试 / 失败清理** | `timeoutMs`、`retries`、`cleanupOnFailure`；分片卡住 45s 自动重试 |
+| 📦 | **批量下载** | 一次 `urls` 最多 50 条，单条失败不影响其余 |
+| 🧭 | **代理** | 手动 `proxy`；`autoProxy` 境外走代理、境内直连（域名后缀可配） |
+| 🔔 | **完成通知** | 手机通知栏（3091 设备桥 `/app/notify`）；桌面端自动跳过 |
+| 📱 | **送进手机 Download** | 完成后经 `/app/export` 导出到 `Download/DeepSeekHarness` |
+| 🧰 | **工具** | `chunk_download` / `chunk_download_status` / `chunk_download_control` / `chunk_download_wait` / `chunk_download_probe`(Rust) / `chunk_download_verify`(Rust) |
+| 📊 | **界面** | 工具栏进度条 + 完成通知；会话标题栏胶囊；侧边栏入口；任务面板（暂停/继续/重试/取消/导出/清理已完成/全局限速） |
 
 ## 为什么快
 
@@ -322,10 +323,12 @@ dsh-chunk-download/
 
 ## 已知限制
 
-- 只做**直链下载**，不解析网盘分享链接（那需要各平台登录态与逆向，风险与合规成本都不适合放进插件）；
-- 不支持 HLS(m3u8) / DASH / 磁力 / BT；
-- 服务端不支持 Range 时只能单流（无法续传）；
-- 连接数过高可能撞上 CDN 对单 IP 的连接数限制（429 / 连接重置），此时调低 `connections`。
+- **视频平台 / 网盘分享链接解析、递归下载**：暂不支持，计划见 [docs/ROADMAP.md](docs/ROADMAP.md)（视频解析、网盘登录源、递归下载）
+- 同名文件已存在时内核自动改名（`name (1).ext`），不会覆盖；不再有 `ifExists` / 复用旧任务
+- HLS 直播无 `ENDLIST` 时不做续传（重开从当前 playlist 开始）；DASH 不支持 live；
+- BT 做种仅任务级限速；ED2K 不支持限速与断点续传（库的限制）
+- 连接数过高可能撞上 CDN 对单 IP 的连接数限制（429），此时调低 `connections`
+- 内核二进制约 28MB（含 BT/ED2K 依赖），Rust 工具约 2MB
 
 ## 许可与致谢
 

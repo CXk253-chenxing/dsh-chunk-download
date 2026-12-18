@@ -2,6 +2,31 @@
 
 版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)；本项目处于 `0.x`，接口仍可能调整。
 
+## [0.5.0] - 2026-12-19
+
+### 内核切换（Go + Rust）
+
+- **下载内核换成 Go 版 `dsh-dl`**（`/root/dsh-dl-kernel`，`dsh-dl serve` NDJSON）：删除旧的 `lib/engine.js` Node 引擎。
+  新增协议：FTP/FTPS、SFTP、Metalink、HLS（VOD + 直播 + AES-128）、DASH（SegmentTemplate/List/Base、`$Time$`、
+  A/V 双轨 + ffmpeg 合并）、BitTorrent（.torrent/magnet、`btFiles` 选择、做种）、ED2K（server.met + KAD）；
+  HTTP 默认自动在 HTTP/1.1 与 HTTP/2 间测速选优；多源镜像按延迟排序 + 故障切换 + autoMirror；
+  `timeoutMs` / `retries` / `cleanupOnFailure` / 续传按段校验（`verifyResume`）；默认 16 连接、hostLimit 32。
+- **Rust 工具 `dsh-dl-rs`**（`rust/`，二进制 `bin/<os>-<arch>/dsh-dl-rs`）：
+  - `probe <url>`：协议识别 + HTTP(S) Range 探测（大小/Range/ETag/Last-Modified/文件名）→ `chunk_download_probe`（Rust，失败回退 Go `detect`）
+  - `checksum/verify`：md5/sha1/sha256/sha512 + 裸 hex / `algo:hex` / SRI base64 → `chunk_download_verify` 工具
+- **工具**：`chunk_download`（新参数：`checksum` `mirrors` `autoMirror` `proxy` `autoProxy` `userAgent` `priority`
+  `verifyResume` `retries` `minSegmentSize` `timeoutMs` `cleanupOnFailure` `btFiles` `btSeed*` `ed2kServers`
+  `maxBandwidth` `httpMode` `export` `waitMs`；批量上限 50）；`chunk_download_control` 新增 `limit`（全局限速）；
+  新增 `chunk_download_probe` / `chunk_download_verify`；`chunk_download_wait` 保留。
+- **移除**：`ifExists` / `force` / 同链接复用 / `deleteOnMismatch`（内核同名自动改名，不覆盖）。
+- **通知/导出**：改用 3091 设备桥（`/root/.dsh/.bridge_headers`）；完成/失败通知手机通知栏、`export` 落 `Download/DeepSeekHarness`。
+- **浏览器半身 `client.js` 重写**（只保留旧插件的样子，不引入花哨 UI）：
+  工具栏进度条（动态进度 + 完成/失败通知）、会话标题栏胶囊、侧边栏「下载」入口、任务面板
+  （暂停/继续/重试/取消/导出/清理已完成/全部暂停/全部恢复）。路由 `/chunk-download/tasks`、`/chunk-download/control` 不变。
+- **测试**：`node --test test/*.test.mjs`（8 个用例：插件注册/schema、端到端下载、批量、HTTP 路由、暂停续传、Rust probe/verify、
+  客户端半身、render）；Rust `cargo test`（5 个）；Go 内核 38 个。
+- **文档**：README 功能表重写；`docs/ROADMAP.md` 记录暂缓项（视频平台解析 / 网盘登录源 / 递归下载）。
+
 ## [0.4.1] - 2026-12-17
 
 ### 修复

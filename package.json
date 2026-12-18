@@ -1,8 +1,8 @@
 {
   "name": "dsh-chunk-download",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "type": "module",
-  "description": "Range 分片并发 + 断点续传的下载插件：给 AI Agent 一条比 curl 单连接快数倍的高速下载通道，跨平台",
+  "description": "Go 内核驱动的多协议下载插件：HTTP/FTP/SFTP/HLS/DASH/BT/ED2K/Metalink，分片并发、多源镜像、限速、校验、续传；工具栏进度条 + 可拖动面板",
   "author": "CXk253-chenxing",
   "license": "AGPL-3.0-or-later",
   "main": "index.js",
@@ -23,7 +23,9 @@
     "LICENSE",
     "docs/*.md",
     "docs/*.yml",
-    "assets/*.svg"
+    "assets/*.svg",
+    "bin",
+    "rust"
   ],
   "icon": "./icon.svg",
   "keywords": [
@@ -45,7 +47,7 @@
   "scripts": {
     "test": "node --test",
     "bench": "node bench/speedup.mjs 2",
-    "check": "node --check index.js && node --check lib/engine.js && node --check lib/format.js",
+    "check": "node --check index.js && node --check lib/kernel.js && node --check lib/format.js",
     "pack:plugin": "rm -rf /tmp/tarpkg && mkdir -p /tmp/tarpkg && cp -a . /tmp/tarpkg/package && rm -rf /tmp/tarpkg/package/.git && tar czf dsh-chunk-download-${npm_package_version}.tgz -C /tmp/tarpkg package",
     "prepublishOnly": "npm test"
   },
