@@ -1,0 +1,6 @@
+# 让 GitHub 语言统计显示 Rust 工具源码
+*.rs linguist-detectable=true
+rust/** linguist-vendored=false
+rust/** linguist-documentation=false
+# 编译产物不计入统计
+bin/** linguist-generated=true
