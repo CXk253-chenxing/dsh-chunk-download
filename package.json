@@ -48,7 +48,7 @@
     "test": "node --test",
     "bench": "node bench/speedup.mjs 2",
     "check": "node --check index.js && node --check lib/kernel.js && node --check lib/format.js",
-    "pack:plugin": "rm -rf /tmp/tarpkg && mkdir -p /tmp/tarpkg && cp -a . /tmp/tarpkg/package && rm -rf /tmp/tarpkg/package/.git && tar czf dsh-chunk-download-${npm_package_version}.tgz -C /tmp/tarpkg package",
+    "pack:plugin": "rm -rf /tmp/tarpkg && mkdir -p /tmp/tarpkg/package && tar cf - --exclude=.git --exclude=rust/target --exclude=node_modules --exclude='*.tgz' . | tar xf - -C /tmp/tarpkg/package && tar czf dsh-chunk-download-${npm_package_version}.tgz -C /tmp/tarpkg package && rm -rf /tmp/tarpkg",
     "prepublishOnly": "npm test"
   },
   "repository": {
