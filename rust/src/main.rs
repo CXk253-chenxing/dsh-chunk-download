@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: MIT
 //! dsh-dl-rs —— dsh-chunk-download 的 Rust 工具（协议探测 / 多算法校验）。
+//! 与 Go 内核 `dsh-dl` 配套：插件通过 `chunk_download_probe` / `chunk_download_verify` 调用。
 //!
 //!   dsh-dl-rs probe <url> [--header K:V]... [--user-agent UA]
 //!   dsh-dl-rs checksum <file> [--algo sha256|md5|sha1|sha512] [--json]
