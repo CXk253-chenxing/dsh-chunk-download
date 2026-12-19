@@ -6,7 +6,7 @@
 
 ### 内核切换（Go + Rust）
 
-- **下载内核换成 Go 版 `dsh-dl`**（`/root/dsh-dl-kernel`，`dsh-dl serve` NDJSON）：删除旧的 `lib/engine.js` Node 引擎。
+- **下载内核换成 Go 版 `dsh-dl`**（[dsh-dl-kernel](https://github.com/CXk253-chenxing/dsh-dl-kernel)，`dsh-dl serve` NDJSON）：删除旧的 `lib/engine.js` Node 引擎。
   新增协议：FTP/FTPS、SFTP、Metalink、HLS（VOD + 直播 + AES-128）、DASH（SegmentTemplate/List/Base、`$Time$`、
   A/V 双轨 + ffmpeg 合并）、BitTorrent（.torrent/magnet、`btFiles` 选择、做种）、ED2K（server.met + KAD）；
   HTTP 默认自动在 HTTP/1.1 与 HTTP/2 间测速选优；多源镜像按延迟排序 + 故障切换 + autoMirror；

@@ -51,6 +51,7 @@
 
 ## 参考与致谢
 
+- [dsh-dl-kernel](https://github.com/CXk253-chenxing/dsh-dl-kernel) — 本项目的 Go 下载内核源码（MIT）
 - [YunX（云析）](https://github.com/CYQawa/YunX) — 最初的灵感来源（0.1–0.4 的实现思路）
 - [Gopeed](https://github.com/GopeedLab/gopeed) / [goed2k](https://github.com/monkeyWie/goed2k)（MIT）— ED2K 客户端
 - [anacrolix/torrent](https://github.com/anacrolix/torrent)（MPL-2.0）— BitTorrent

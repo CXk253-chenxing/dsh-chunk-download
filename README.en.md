@@ -51,6 +51,7 @@
 
 ## References & thanks
 
+- [dsh-dl-kernel](https://github.com/CXk253-chenxing/dsh-dl-kernel) — the Go download kernel source (MIT)
 - [YunX](https://github.com/CYQawa/YunX) — original inspiration (0.1–0.4 design)
 - [Gopeed](https://github.com/GopeedLab/gopeed) / [goed2k](https://github.com/monkeyWie/goed2k) (MIT) — ED2K client
 - [anacrolix/torrent](https://github.com/anacrolix/torrent) (MPL-2.0) — BitTorrent
