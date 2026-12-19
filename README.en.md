@@ -31,6 +31,10 @@
   (pause / resume / retry / cancel / export / clear finished / global rate limit)
 - **Agent tools**: `chunk_download`, `chunk_download_status`, `chunk_download_control`, `chunk_download_wait`,
   `chunk_download_probe` (Rust), `chunk_download_verify` (Rust)
+- **Auto-provisioned Go kernel**: a `bin/<os>-<arch>/dsh-dl` is bundled (linux-arm64 in this repo); on other
+  platforms (or if missing) the plugin downloads the matching binary from
+  [dsh-dl-kernel releases](https://github.com/CXk253-chenxing/dsh-dl-kernel/releases) and caches it under
+  `~/.dsh/chunk-download/bin/<platform>/`. Override with config `kernel`, env `DSH_DL_KERNEL` or `kernelDownloadBase`
 
 ## Speed (gigabit network test)
 

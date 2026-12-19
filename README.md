@@ -31,6 +31,9 @@
 - **界面**：工具栏进度条 + 完成提示、会话标题栏进度胶囊、侧边栏入口、任务面板（暂停 / 继续 / 重试 / 取消 / 导出 / 清理已完成 / 全局限速）
 - **工具（agent）**：`chunk_download` · `chunk_download_status` · `chunk_download_control` · `chunk_download_wait` ·
   `chunk_download_probe`（Rust） · `chunk_download_verify`（Rust）
+- **自动获取 Go 内核**：插件自带 `bin/<os>-<arch>/dsh-dl`（本项目含 linux-arm64）；其它平台或缺失时自动从
+  [dsh-dl-kernel Releases](https://github.com/CXk253-chenxing/dsh-dl-kernel/releases) 下载当前平台二进制并缓存到
+  `~/.dsh/chunk-download/bin/<platform>/`；也可用配置 `kernel` / 环境变量 `DSH_DL_KERNEL` 指定，`kernelDownloadBase` 换下载源
 
 ## 速度（千兆网络实测）
 

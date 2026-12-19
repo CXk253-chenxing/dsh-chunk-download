@@ -2,6 +2,18 @@
 
 版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)；本项目处于 `0.x`，接口仍可能调整。
 
+## [0.5.1] - 2026-12-19
+
+- **自动获取 Go 内核**：本机/插件自带找不到 `dsh-dl` 时，自动从 [dsh-dl-kernel](https://github.com/CXk253-chenxing/dsh-dl-kernel)
+  的 GitHub Release（`releases/latest/download/dsh-dl-<os>-<arch>`）下载当前平台二进制，校验大小、加可执行位后缓存到
+  `~/.dsh/chunk-download/bin/<platform>/dsh-dl`，之后直接复用；优先顺序：config `kernel` → `DSH_DL_KERNEL` → 插件自带
+  `bin/<os>-<arch>/` → 缓存 → 自动下载。支持 `linux-arm64` / `linux-amd64` / `darwin-arm64` / `darwin-amd64` / `windows-amd64`；
+  可用 `kernelDownloadBase` 换下载源。
+- 插件加载不再阻塞在内核解析上（懒初始化；`/tasks` 等轮询在初始化未完成时先返回缓存）；下载失败时工具报错会带原因与解决方法。
+- 自带 linux-arm64 内核换成 `CGO_ENABLED=0` 静态构建（17.6MB，原 28.7MB），内核版本 `0.5.0`。
+- 内核仓库发布 `v0.5.0`：`dsh-dl-linux-arm64`、`dsh-dl-linux-amd64`、`dsh-dl-darwin-arm64`、`dsh-dl-darwin-amd64`、`dsh-dl-windows-amd64.exe`。
+- 测试：12 个用例（新增内核自动获取/缓存复用/失败回退 3 个）。
+
 ## [0.5.0] - 2026-12-19
 
 ### 内核切换（Go + Rust）

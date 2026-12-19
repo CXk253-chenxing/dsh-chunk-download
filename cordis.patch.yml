@@ -7,6 +7,8 @@
       config:
         # 内核二进制（留空则自动找 bin/<os>-<arch>/dsh-dl → /root/dsh-dl-kernel/dsh-dl）
         kernel: ''
+        # 自动下载 Go 内核的基地址（默认内核仓库 releases/latest/download）；留空用默认
+        kernelDownloadBase: ''
         # 内核状态目录（任务状态/分片进度）
         stateDir: ''
         # 默认下载目录（留空 = ~/Downloads）

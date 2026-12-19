@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT
+// 内核自动获取：本地没有时从 Release 下载并缓存；失败时给出可读错误。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fsp from 'node:fs/promises'
+import path from 'node:path'
+import { ensureKernelBinary, kernelCachePath, platformKey } from '../lib/kernel.js'
+import { makePayload, makeTempDir, startFileServer } from './helpers.mjs'
+
+const assetName = `dsh-dl-${platformKey()}${process.platform === 'win32' ? '.exe' : ''}`
+
+test('ensureKernelBinary：本地没有 → 从 Release 下载 → 缓存复用', async () => {
+  const payload = makePayload(1024 * 1024 + 128) // 源码里小于 1MB 的响应会被当成错误页
+  const server = await startFileServer({ payload })
+  const root = await makeTempDir()
+  const stateDir = path.join(root, 'state')
+  try {
+    const first = await ensureKernelBinary({
+      config: { kernelDownloadBase: server.url },
+      stateDir,
+      localResolver: () => '',
+    })
+    assert.equal(first.source, 'download')
+    assert.equal(first.binary, kernelCachePath(stateDir))
+    const st = await fsp.stat(first.binary)
+    assert.equal(st.size, payload.length)
+    assert.ok((st.mode & 0o111) !== 0, '下载的内核必须有可执行权限')
+    assert.deepEqual(await fsp.readFile(first.binary), payload)
+
+    const second = await ensureKernelBinary({
+      config: { kernelDownloadBase: server.url },
+      stateDir,
+      localResolver: () => '',
+    })
+    assert.equal(second.source, 'cache')
+    assert.equal(second.binary, first.binary)
+  } finally {
+    await server.close()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('ensureKernelBinary：下载失败 → 返回空 binary + error（不抛异常）', async () => {
+  const server = await startFileServer({ payload: makePayload(1024) })
+  const root = await makeTempDir()
+  const stateDir = path.join(root, 'state')
+  const logs = []
+  try {
+    const res = await ensureKernelBinary({
+      config: { kernelDownloadBase: `${server.url}/no-such-asset` },
+      stateDir,
+      log: (level, msg) => logs.push(`${level}:${msg}`),
+      localResolver: () => '',
+    })
+    assert.equal(res.binary, '')
+    assert.equal(res.source, 'none')
+    // 测试服务器不校验路径，会返回 1024 字节的小 payload → 被判定为「不是内核二进制」
+    assert.ok(res.error && /下载内容过小|HTTP \d+/.test(res.error), `错误应说明原因：${res.error}`)
+    assert.ok(logs.some((l) => l.startsWith('warn:')), '应当有 warn 日志')
+  } finally {
+    await server.close()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('ensureKernelBinary：显式 config.kernel 优先', async () => {
+  const root = await makeTempDir()
+  const fake = path.join(root, 'my-dsh-dl')
+  await fsp.writeFile(fake, 'x', { mode: 0o755 })
+  try {
+    const res = await ensureKernelBinary({ config: { kernel: fake }, stateDir: root, localResolver: ({ kernel }) => kernel || '' })
+    assert.equal(res.binary, fake)
+    assert.equal(res.source, 'config')
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})

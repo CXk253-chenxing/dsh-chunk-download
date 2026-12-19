@@ -25,7 +25,7 @@ import os from 'node:os'
 import path from 'node:path'
 import fsp from 'node:fs/promises'
 import { spawn } from 'node:child_process'
-import { KernelClient, resolveKernelBinary } from './lib/kernel.js'
+import { KernelClient, ensureKernelBinary } from './lib/kernel.js'
 import { formatTaskBlock, formatTaskList, formatSpeed } from './lib/format.js'
 
 export const name = 'chunk-download'
@@ -61,7 +61,9 @@ function resolveOptions(config = {}) {
   const list = (key) => (Array.isArray(config[key]) ? config[key].filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()) : [])
   return {
     kernel: str('kernel', ''),
+    kernelDownloadBase: str('kernelDownloadBase', ''),
     rustTool: str('rustTool', ''),
+    fetchImpl: typeof config.fetchImpl === 'function' ? config.fetchImpl : undefined,
     stateDir: str('stateDir', path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'chunk-download')),
     dir: str('dir', path.join(os.homedir(), 'Downloads')),
     connections: Math.max(1, Math.trunc(num('connections', 16))),
@@ -165,7 +167,6 @@ export function apply(ctx, config = {}) {
     } catch {}
   }
 
-  const binary = resolveKernelBinary({ kernel: options.kernel })
   const rustTool = resolveRustTool(options.rustTool)
   const serveArgs = []
   if (options.maxConcurrentTasks > 0) serveArgs.push('--max-concurrent', String(options.maxConcurrentTasks))
@@ -186,13 +187,53 @@ export function apply(ctx, config = {}) {
   }
   const terminalTimers = new Map()
 
-  const kernel = new KernelClient({
-    binary,
-    stateDir: options.stateDir,
-    args: serveArgs,
-    log: (level, message) => log(level, message),
-    onEvent: (ev) => handleKernelEvent(ev),
-  })
+  // 内核客户端：懒初始化。找不到内置/配置的内核时，会从 dsh-dl-kernel 的 GitHub Release 自动下载并缓存。
+  let kernel = null
+  let kernelBinary = ''
+  let kernelSource = ''
+  let kernelError = ''
+  let kernelInit = null
+
+  /** 解析/自动获取内核二进制并启动内核进程（只执行一次，不阻塞插件加载）。 */
+  function initKernel() {
+    if (!kernelInit) kernelInit = (async () => {
+      try {
+        const ensured = await ensureKernelBinary({
+          config: { kernel: options.kernel, kernelDownloadBase: options.kernelDownloadBase },
+          stateDir: options.stateDir,
+          log,
+          fetchImpl: options.fetchImpl,
+        })
+        kernelBinary = ensured.binary
+        kernelSource = ensured.source
+        kernelError = ensured.error || ''
+      } catch (error) {
+        kernelError = String(error?.message ?? error)
+      }
+      if (!kernelBinary) {
+        log('warn', `找不到 Go 内核（${kernelError || '未知原因'}）：可设置配置 kernel / 环境变量 DSH_DL_KERNEL，或联网等待插件自动下载`)
+        return null
+      }
+      kernel = new KernelClient({
+        binary: kernelBinary,
+        stateDir: options.stateDir,
+        args: serveArgs,
+        log: (level, message) => log(level, message),
+        onEvent: (ev) => handleKernelEvent(ev),
+      })
+      kernel.start()
+      log('info', `插件已加载（Go 内核 ${kernelBinary}，来源 ${kernelSource || '未知'}）：默认 ${options.connections} 连接，下载目录 ${options.dir}，同时 ${options.maxConcurrentTasks || '不限'} 个任务，限速 ${options.speedLimit ? formatSpeed(options.speedLimit) : '不限'}`)
+      return kernel
+    })()
+    return kernelInit
+  }
+
+  /** 取内核客户端；没有内核时抛出带解决方法的错误。 */
+  async function getKernel() {
+    const k = await initKernel()
+    if (!k) throw new Error(`找不到 Go 内核二进制（dsh-dl）。可设置配置 kernel / 环境变量 DSH_DL_KERNEL，或让插件联网自动下载（${kernelError || '下载失败'}）`)
+    return k
+  }
 
   // ---------------- 设备桥（手机通知 / 导出） ----------------
   function bridgeHeaders() {
@@ -366,8 +407,11 @@ export function apply(ctx, config = {}) {
   }
 
   async function refresh() {
-    if (!kernel.ready && !kernel.child) return [...state.tasks.values()]
-    const list = await kernel.list()
+    initKernel()
+    // 初始化（含可能的自动下载）尚未完成时先返回缓存，避免 UI 轮询被拖住
+    const k = kernel || await Promise.race([kernelInit.catch(() => null), new Promise((resolve) => { const t = setTimeout(() => resolve(null), 1500); t.unref?.() })])
+    if (!k || (!k.ready && !k.child)) return [...state.tasks.values()]
+    const list = await k.list()
     const seen = new Set()
     for (const t of list) {
       const prev = state.tasks.get(t.id) || {}
@@ -450,7 +494,8 @@ export function apply(ctx, config = {}) {
     if (urls.length === 0) throw new Error('需要 url 或 urls（至少一条下载地址）')
     if (urls.length > 50) throw new Error(`一次最多 50 条，收到 ${urls.length} 条`)
     const opts = buildOptions(input)
-    const res = await kernel.request({ op: 'add', urls, options: opts }, 120000)
+    const k = await getKernel()
+    const res = await k.request({ op: 'add', urls, options: opts }, 120000)
     if (res.ev !== 'added') throw new Error(res.message || '创建任务失败')
     const ids = Array.isArray(res.ids) && res.ids.length ? res.ids : [res.id]
     for (const id of ids) {
@@ -490,29 +535,30 @@ export function apply(ctx, config = {}) {
   async function runControl({ id, action, deleteFile = true, rate } = {}) {
     const needId = ['pause', 'resume', 'retry', 'cancel', 'remove', 'export'].includes(action)
     if (needId && !id) throw new Error(`${action} 需要 id`)
+    const k = await getKernel()
     switch (action) {
       case 'pause': {
-        const res = await kernel.request({ op: 'pause', id }, 15000)
+        const res = await k.request({ op: 'pause', id }, 15000)
         if (res.ev !== 'ok') throw new Error(res.message || '暂停失败')
         const t = await waitStatus(id, (x) => x.status === 'paused', 6000)
         return { ok: true, task: snapshot(t) }
       }
       case 'resume': {
-        const res = await kernel.request({ op: 'resume', id }, 15000)
+        const res = await k.request({ op: 'resume', id }, 15000)
         if (res.ev !== 'ok') throw new Error(res.message || '恢复失败')
         state.hidden.delete(id)
         const t = await waitStatus(id, (x) => x.status === 'queued' || x.status === 'downloading' || TERMINAL.has(x.status), 3000)
         return { ok: true, task: snapshot(t) }
       }
       case 'retry': {
-        const res = await kernel.request({ op: 'retry', id }, 15000)
+        const res = await k.request({ op: 'retry', id }, 15000)
         if (res.ev !== 'ok') throw new Error(res.message || '重试失败')
         state.hidden.delete(id)
         await refresh()
         return { ok: true, task: snapshot(state.tasks.get(id)) }
       }
       case 'cancel': {
-        const res = await kernel.request({ op: 'cancel', id }, 15000)
+        const res = await k.request({ op: 'cancel', id }, 15000)
         if (res.ev !== 'ok') throw new Error(res.message || '取消失败')
         const t = await waitStatus(id, (x) => TERMINAL.has(x.status), 8000)
         await removeFiles(id, false)
@@ -523,7 +569,7 @@ export function apply(ctx, config = {}) {
         const t = state.tasks.get(id)
         if (!t) throw new Error(`没有这个任务：${id}`)
         if (!TERMINAL.has(t.status)) {
-          await kernel.request({ op: 'cancel', id }, 15000)
+          await k.request({ op: 'cancel', id }, 15000)
           await waitStatus(id, (x) => TERMINAL.has(x.status), 8000)
         }
         await refresh()
@@ -541,7 +587,7 @@ export function apply(ctx, config = {}) {
         let count = 0
         for (const t of await refresh()) {
           if (['downloading', 'queued'].includes(t.status)) {
-            const res = await kernel.request({ op: 'pause', id: t.id }, 10000)
+            const res = await k.request({ op: 'pause', id: t.id }, 10000)
             if (res.ev === 'ok') count++
           }
         }
@@ -553,7 +599,7 @@ export function apply(ctx, config = {}) {
         let count = 0
         for (const t of await refresh()) {
           if (['paused', 'failed'].includes(t.status)) {
-            const res = await kernel.request({ op: 'resume', id: t.id }, 10000)
+            const res = await k.request({ op: 'resume', id: t.id }, 10000)
             if (res.ev === 'ok') { state.hidden.delete(t.id); count++ }
           }
         }
@@ -574,7 +620,7 @@ export function apply(ctx, config = {}) {
       }
       case 'limit': {
         const value = Math.max(0, Math.trunc(Number(rate) || 0))
-        const res = await kernel.request({ op: 'limit', rate: value }, 8000)
+        const res = await k.request({ op: 'limit', rate: value }, 8000)
         if (res.ev !== 'ok') throw new Error(res.message || '设置全局限速失败')
         state.globalRate = value
         return { ok: true, rate: value }
@@ -586,9 +632,9 @@ export function apply(ctx, config = {}) {
 
   // ---------------- 启动内核 / 收尾 ----------------
   ctx.effect?.(() => () => {
-    kernel.stop()
+    kernel?.stop()
   })
-  kernel.start()
+  initKernel()
 
   // 有 systemPrompt 服务就注入一段"下载优先用本插件"的说明
   if (options.promptSection) {
@@ -879,8 +925,9 @@ export function apply(ctx, config = {}) {
         return { ok: false, tool: 'rust', text: (r.stderr || r.stdout || 'Rust probe 无输出').slice(0, 2000) }
       }
       // 没有 Rust 工具时回退到 Go 内核的 detect
-      if (!binary) return { ok: false, text: '找不到内核/Rust 工具二进制' }
-      const result = await kernel.detect(String(args.url ?? ''))
+      const k = await getKernel().catch(() => null)
+      if (!k) return { ok: false, text: '找不到内核/Rust 工具二进制（可设置 kernel / DSH_DL_KERNEL，或等插件自动下载完成）' }
+      const result = await k.detect(String(args.url ?? ''))
       return { ok: result.ok, tool: 'go', text: result.text }
     },
   })
@@ -921,5 +968,4 @@ export function apply(ctx, config = {}) {
     },
   })
 
-  log('info', `插件已加载（Go 内核 ${binary || '未找到'}）：默认 ${options.connections} 连接，下载目录 ${options.dir}，同时 ${options.maxConcurrentTasks || '不限'} 个任务，限速 ${options.speedLimit ? formatSpeed(options.speedLimit) : '不限'}`)
 }
