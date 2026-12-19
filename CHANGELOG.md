@@ -2,6 +2,16 @@
 
 版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)；本项目处于 `0.x`，接口仍可能调整。
 
+## [0.5.4] - 2026-12-19
+
+- **支持 32 位 x86（ia32 / 386）平台**：`platformKey()` 之前把所有非 arm64 架构都当成 x64（x86 会上去找 `bin/linux-x64`、缓存目录也写错）。
+  现在 `ia32 → x86`：插件平台键记为 `linux-x86` / `win32-x86`，自带目录查找 `bin/<platform>/` 与缓存 `<stateDir>/bin/<platform>/` 都正确；
+  自动下载资产名 `kernelAssetName()` 走 `dsh-dl-linux-386` / `dsh-dl-windows-386.exe`（内核 Release 已提供）。
+- `resolveKernelBinary()` / `resolveRustTool()` 统一复用 `platformKey()`（原来各自内联计算，同样把 ia32 误判为 x64）。
+- 离线全平台包新增 `bin/linux-x86/dsh-dl`、`bin/win32-x86/dsh-dl.exe`。
+- 测试：14 个用例（新增 x86 平台键与 386 资产名映射测试）。
+- 说明：Rust 工具仅 linux-arm64/x64；x86 上 `chunk_download_probe` 回退 Go `detect`，`chunk_download_verify` 不可用。
+
 ## [0.5.3] - 2026-12-19
 
 - **修复（验证时发现）**：自动下载 Go 内核时用的资产名与内核 Release 不一致——x64 平台会请求

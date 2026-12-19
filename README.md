@@ -34,6 +34,7 @@
 - **自动获取 Go 内核**：插件自带 `bin/<os>-<arch>/dsh-dl`（本项目含 linux-arm64）；其它平台或缺失时自动从
   [dsh-dl-kernel Releases](https://github.com/CXk253-chenxing/dsh-dl-kernel/releases) 下载当前平台二进制并缓存到
   `~/.dsh/chunk-download/bin/<platform>/`；也可用配置 `kernel` / 环境变量 `DSH_DL_KERNEL` 指定，`kernelDownloadBase` 换下载源
+- **平台**：`linux-arm64 / linux-x64 / linux-x86(386)`、`darwin-arm64 / darwin-x64`、`win32-x64 / win32-x86(386)`（x86 需内核 Release 的 386 资产，插件 0.5.4 起自动选择；Rust 工具只有 linux-arm64/x64，x86 上 `probe` 回退 Go `detect`）
 
 ## 速度（千兆网络实测）
 

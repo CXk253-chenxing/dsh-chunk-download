@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { ensureKernelBinary, kernelAssetName, kernelCachePath } from '../lib/kernel.js'
+import { ensureKernelBinary, kernelAssetName, kernelCachePath, platformKey } from '../lib/kernel.js'
 import { makePayload, makeTempDir, startFileServer } from './helpers.mjs'
 
 test('ensureKernelBinary：本地没有 → 从 Release 下载 → 缓存复用', async () => {
@@ -81,4 +81,15 @@ test('kernelAssetName：插件平台键 → 内核 Release 资产名（x64 映�
   assert.equal(kernelAssetName('darwin', 'x64'), 'dsh-dl-darwin-amd64')
   assert.equal(kernelAssetName('win32', 'x64'), 'dsh-dl-windows-amd64.exe')
   assert.equal(kernelAssetName('win32', 'arm64'), 'dsh-dl-windows-arm64.exe')
+  assert.equal(kernelAssetName('linux', 'ia32'), 'dsh-dl-linux-386')
+  assert.equal(kernelAssetName('win32', 'ia32'), 'dsh-dl-windows-386.exe')
+})
+
+test('platformKey：x86（ia32）平台键为 linux-x86 / win32-x86（不再误判成 x64）', () => {
+  assert.equal(platformKey('linux', 'x64'), 'linux-x64')
+  assert.equal(platformKey('linux', 'arm64'), 'linux-arm64')
+  assert.equal(platformKey('linux', 'ia32'), 'linux-x86')
+  assert.equal(platformKey('win32', 'ia32'), 'win32-x86')
+  assert.equal(platformKey('win32', 'x64'), 'win32-x64')
+  assert.equal(platformKey('darwin', 'x64'), 'darwin-x64')
 })

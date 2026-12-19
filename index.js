@@ -26,7 +26,7 @@ import path from 'node:path'
 import fsp from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { KernelClient, ensureKernelBinary } from './lib/kernel.js'
+import { KernelClient, ensureKernelBinary, platformKey } from './lib/kernel.js'
 import { formatTaskBlock, formatTaskList, formatSpeed } from './lib/format.js'
 
 export const name = 'chunk-download'
@@ -105,7 +105,7 @@ async function readBody(req, limit = 64 * 1024) {
 
 /** 找 Rust 工具二进制：config.rustTool → DSH_DL_RUST_TOOL → bin/<os>-<arch>/dsh-dl-rs → rust/target/release */
 function resolveRustTool(explicit) {
-  const plat = `${process.platform === 'linux' ? 'linux' : process.platform === 'darwin' ? 'darwin' : 'win32'}-${process.arch === 'arm64' ? 'arm64' : 'x64'}`
+  const plat = platformKey()
   // index.js 在插件根目录；用 fileURLToPath 而不是 URL.pathname（后者在 Windows 上带前导斜杠）
   const pluginRoot = path.dirname(fileURLToPath(import.meta.url))
   const file = process.platform === 'win32' ? 'dsh-dl-rs.exe' : 'dsh-dl-rs'

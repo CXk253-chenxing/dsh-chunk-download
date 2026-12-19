@@ -35,6 +35,9 @@
   platforms (or if missing) the plugin downloads the matching binary from
   [dsh-dl-kernel releases](https://github.com/CXk253-chenxing/dsh-dl-kernel/releases) and caches it under
   `~/.dsh/chunk-download/bin/<platform>/`. Override with config `kernel`, env `DSH_DL_KERNEL` or `kernelDownloadBase`
+- **Platforms**: `linux-arm64 / linux-x64 / linux-x86 (386)`, `darwin-arm64 / darwin-x64`, `win32-x64 / win32-x86 (386)`
+  (x86 uses the kernel release 386 assets; auto-selected since 0.5.4. Rust tools exist for linux-arm64/x64 only; on x86
+  `probe` falls back to Go `detect`)
 
 ## Speed (gigabit network test)
 
