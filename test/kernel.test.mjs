@@ -22,7 +22,7 @@ test('ensureKernelBinary：本地没有 → 从 Release 下载 → 缓存复用'
     assert.equal(first.binary, kernelCachePath(stateDir))
     const st = await fsp.stat(first.binary)
     assert.equal(st.size, payload.length)
-    assert.ok((st.mode & 0o111) !== 0, '下载的内核必须有可执行权限')
+    if (process.platform !== 'win32') assert.ok((st.mode & 0o111) !== 0, '下载的内核必须有可执行权限')
     assert.deepEqual(await fsp.readFile(first.binary), payload)
 
     const second = await ensureKernelBinary({
