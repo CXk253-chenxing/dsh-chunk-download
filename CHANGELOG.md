@@ -2,6 +2,16 @@
 
 版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)；本项目处于 `0.x`，接口仍可能调整。
 
+## [0.5.2] - 2026-12-19
+
+- **修复（由 GLM-5.4 云端评审发现）**：`resolveRustTool()` 的插件根目录算错——`path.dirname(new URL(import.meta.url).pathname)` 多退了一级目录（去指向 `/root/bin`），
+  且 `URL.pathname` 在 Windows 上带前导斜杠 → 自带的 `bin/<os>-<arch>/dsh-dl-rs` 永远加载不到，
+  `chunk_download_probe` 静默回退 Go `detect`、`chunk_download_verify` 直接报「找不到 Rust 工具」。
+  现在改用 `fileURLToPath(import.meta.url)` 取插件根，并增加 `rust/target/release/dsh-dl-rs` 候选。测试已验证：移走 `rust/target` 后 Rust 工具用例仍通过。
+- **离线全平台包**：Release 新增 `dsh-chunk-download-0.5.2-full.tar.gz`（内置 linux-arm64/x64、darwin-arm64/x64、win32-x64 内核 + linux-arm64/x64 Rust 工具，无需联网下载内核）。
+- 内核侧同步合入 GLM 的测试竞态修复（`TestPauseCancelTerminalValidation` Retry 后取消并等待 goroutine 退出），并新增 linux-386 / windows-386 内核附件。
+- 测试：12 个用例（11 通过 / 1 跳过），与 0.5.1 相同。
+
 ## [0.5.1] - 2026-12-19
 
 - **自动获取 Go 内核**：本机/插件自带找不到 `dsh-dl` 时，自动从 [dsh-dl-kernel](https://github.com/CXk253-chenxing/dsh-dl-kernel)
