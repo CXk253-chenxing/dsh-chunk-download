@@ -20,3 +20,6 @@ npm-debug.log*
 
 # Rust build output
 rust/target/
+
+# CI 临时下载的内核
+ci-bin/

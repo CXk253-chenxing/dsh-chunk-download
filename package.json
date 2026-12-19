@@ -45,9 +45,9 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test",
+    "test": "node --test test/plugin.test.mjs test/kernel.test.mjs test/client.test.mjs test/render.test.mjs",
     "bench": "node bench/speedup.mjs 2",
-    "check": "node --check index.js && node --check lib/kernel.js && node --check lib/format.js",
+    "check": "node --check index.js && node --check client.js && node --check lib/kernel.js && node --check lib/format.js",
     "pack:plugin": "rm -rf /tmp/tarpkg && mkdir -p /tmp/tarpkg/package && tar cf - --exclude=.git --exclude=rust/target --exclude=node_modules --exclude='*.tgz' . | tar xf - -C /tmp/tarpkg/package && tar czf dsh-chunk-download-${npm_package_version}.tgz -C /tmp/tarpkg package && rm -rf /tmp/tarpkg",
     "prepublishOnly": "npm test"
   },

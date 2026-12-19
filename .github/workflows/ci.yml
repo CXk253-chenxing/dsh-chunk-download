@@ -28,8 +28,40 @@ jobs:
       - name: 语法检查
         run: npm run check
 
-      - name: 跑测试（全部使用本地 HTTP 服务器，无需外网）
-        run: node --test
+      - name: 构建 Rust 工具、下载 Go 内核，跑测试 + 加速比演示
+        shell: bash
+        run: |
+          set -e
+          # 1) Rust 工具 dsh-dl-rs（GitHub runner 自带的 rustup/cargo）
+          cargo build --release --manifest-path rust/Cargo.toml
+          exe=""
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
+          rust_tool="$PWD/rust/target/release/dsh-dl-rs$exe"
 
-      - name: 加速比演示
-        run: node bench/speedup.mjs 1
+          # 2) Golang 内核：按 runner 平台从内核仓库 latest Release 下载
+          case "$RUNNER_OS" in
+            Linux) os=linux ;;
+            macOS) os=darwin ;;
+            Windows) os=windows ;;
+          esac
+          arch=amd64
+          case "$(uname -m)" in
+            arm64|aarch64) arch=arm64 ;;
+          esac
+          mkdir -p ci-bin
+          kernel="$PWD/ci-bin/dsh-dl$exe"
+          curl -fsSL -o "$kernel" \
+            "https://github.com/CXk253-chenxing/dsh-dl-kernel/releases/latest/download/dsh-dl-$os-$arch$exe"
+          chmod +x "$kernel" || true
+
+          # Windows 的 Git Bash 下 $PWD 是 /d/... 形式，转成 D:/... 再给 Node
+          if command -v cygpath > /dev/null 2>&1; then
+            kernel="$(cygpath -m "$kernel")"
+            rust_tool="$(cygpath -m "$rust_tool")"
+          fi
+          export DSH_DL_KERNEL="$kernel"
+          export DSH_DL_RUST_TOOL="$rust_tool"
+
+          # 3) 测试（本地 HTTP 服务器；额外用到的只有上面两个二进制）与 bench
+          node --test test/plugin.test.mjs test/kernel.test.mjs test/client.test.mjs test/render.test.mjs
+          node bench/speedup.mjs 2
