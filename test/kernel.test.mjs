@@ -4,10 +4,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { ensureKernelBinary, kernelCachePath, platformKey } from '../lib/kernel.js'
+import { ensureKernelBinary, kernelAssetName, kernelCachePath } from '../lib/kernel.js'
 import { makePayload, makeTempDir, startFileServer } from './helpers.mjs'
-
-const assetName = `dsh-dl-${platformKey()}${process.platform === 'win32' ? '.exe' : ''}`
 
 test('ensureKernelBinary：本地没有 → 从 Release 下载 → 缓存复用', async () => {
   const payload = makePayload(1024 * 1024 + 128) // 源码里小于 1MB 的响应会被当成错误页
@@ -74,4 +72,13 @@ test('ensureKernelBinary：显式 config.kernel 优先', async () => {
   } finally {
     await fsp.rm(root, { recursive: true, force: true })
   }
+})
+
+test('kernelAssetName：插件平台键 → 内核 Release 资产名（x64 映射 amd64 / win32 映射 windows）', () => {
+  assert.equal(kernelAssetName('linux', 'arm64'), 'dsh-dl-linux-arm64')
+  assert.equal(kernelAssetName('linux', 'x64'), 'dsh-dl-linux-amd64')
+  assert.equal(kernelAssetName('darwin', 'arm64'), 'dsh-dl-darwin-arm64')
+  assert.equal(kernelAssetName('darwin', 'x64'), 'dsh-dl-darwin-amd64')
+  assert.equal(kernelAssetName('win32', 'x64'), 'dsh-dl-windows-amd64.exe')
+  assert.equal(kernelAssetName('win32', 'arm64'), 'dsh-dl-windows-arm64.exe')
 })

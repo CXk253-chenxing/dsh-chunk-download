@@ -2,6 +2,14 @@
 
 版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)；本项目处于 `0.x`，接口仍可能调整。
 
+## [0.5.3] - 2026-12-19
+
+- **修复（验证时发现）**：自动下载 Go 内核时用的资产名与内核 Release 不一致——x64 平台会请求
+  `dsh-dl-linux-x64` / `dsh-dl-darwin-x64` / `dsh-dl-windows-x64.exe`（404），而内核 Release 实际资产名是
+  `dsh-dl-linux-amd64` / `dsh-dl-darwin-amd64` / `dsh-dl-windows-amd64.exe`（arm64 平台恰好一致，所以此前没暴露）。
+  新增 `kernelAssetName()` 做平台键 → 资产名映射（linux/darwin/windows + amd64/arm64/386），缓存目录与自带 `bin/<platform>` 仍用 `platformKey()`。
+- 测试：13 个用例（新增资产名映射 1 个；5 个平台映射后的 `latest/download` URL 均验证 200）。
+
 ## [0.5.2] - 2026-12-19
 
 - **修复（由 GLM-5.4 云端评审发现）**：`resolveRustTool()` 的插件根目录算错——`path.dirname(new URL(import.meta.url).pathname)` 多退了一级目录（去指向 `/root/bin`），
