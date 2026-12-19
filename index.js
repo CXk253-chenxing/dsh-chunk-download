@@ -187,6 +187,20 @@ export function apply(ctx, config = {}) {
   }
   const terminalTimers = new Map()
 
+  // 「清理已完成 / 移除」的隐藏列表要落盘：内核状态文件里仍保留历史任务，重启/重载插件后不该再冒出来
+  const hiddenFile = path.join(options.stateDir, 'hidden.json')
+  try {
+    const saved = JSON.parse(fs.readFileSync(hiddenFile, 'utf8'))
+    if (Array.isArray(saved)) for (const id of saved) if (typeof id === 'string') state.hidden.add(id)
+  } catch {}
+  function persistHidden() {
+    try {
+      fs.mkdirSync(options.stateDir, { recursive: true })
+      const ids = [...state.hidden].slice(-500)
+      fsp.writeFile(hiddenFile, JSON.stringify(ids)).catch(() => {})
+    } catch {}
+  }
+
   // 内核客户端：懒初始化。找不到内置/配置的内核时，会从 dsh-dl-kernel 的 GitHub Release 自动下载并缓存。
   let kernel = null
   let kernelBinary = ''
@@ -575,6 +589,7 @@ export function apply(ctx, config = {}) {
         await refresh()
         await removeFiles(id, deleteFile)
         state.hidden.add(id)
+        persistHidden()
         state.exported.delete(id)
         state.exportErrors.delete(id)
         state.exportIds.delete(id)
@@ -615,6 +630,7 @@ export function apply(ctx, config = {}) {
             cleared++
           }
         }
+        if (cleared > 0) persistHidden()
         const tasks = visibleSnapshotsSorted(30)
         return { ok: true, cleared, tasks, summary: summaryOf(tasks) }
       }
