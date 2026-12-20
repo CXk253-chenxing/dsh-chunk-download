@@ -64,6 +64,10 @@
 - 竞品插件 dsh-smart-dl / dlx-downloader / dsh-downloader — 功能对照与灵感
 - DEEPSEEK_HARNESS / DSH — 插件机制、UI 槽位与主题
 
+## 维护
+
+发布新版本（推送 GitHub + 写 Release 说明 + 上传附件）见 [docs/RELEASING.md](docs/RELEASING.md)。
+
 ## 许可
 
 **MIT**。新实现（Go 内核、Rust 工具、宿主与界面）均为重写代码，不再沿用旧版的 AGPL；
