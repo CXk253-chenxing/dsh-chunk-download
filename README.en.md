@@ -67,10 +67,6 @@
 - Competing plugins dsh-smart-dl / dlx-downloader / dsh-downloader — feature comparison & inspiration
 - DEEPSEEK_HARNESS / DSH — plugin system, UI slots and theme
 
-## Maintenance
-
-See [docs/RELEASING.md](docs/RELEASING.md) for the release checklist (push main, create the Release with notes, upload assets).
-
 ## License
 
 **MIT**. The new implementation (Go kernel, Rust tools, host and UI) is rewritten from scratch and no longer

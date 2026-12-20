@@ -1,7 +1,6 @@
 # 发布与分发
 
-三件事：**npm**、**插件目录（awesome-dsh-plugin）**、**GitHub Release**。
-> GitHub 发版（push 新版本 + 写新 Release + 传附件）请看 [RELEASING.md](RELEASING.md)。
+三件事，都是一次性操作：**npm**、**插件目录（awesome-dsh-plugin）**、**GitHub Release**。
 
 ## 0. 发布前检查
 
@@ -62,10 +61,18 @@ git push -u origin add-dsh-chunk-download
 
 目录站：<https://awesome-dsh-plugin.com>（收录后 `dsh-plugin-catalog` npm 包会带上本条目）。
 
-## 3. GitHub Release / 发版
+## 3. GitHub Release
 
-见 **[RELEASING.md](RELEASING.md)**（通用发版指南）：`push main` → 创建 Release（**必须写说明**：标题带主题 + 新增/修复/附件/验证）→ 上传附件 → 验收（CI 全绿）。
-旧的手动 `git tag` + 网页 Draft 方式已废弃（tag 由创建 Release 时自动生成）。
+```bash
+git tag -a v0.2.1 -m "v0.2.1"
+git push origin v0.2.1
+```
+
+然后 Releases → **Draft a new release** → 选 `v0.2.1`：
+
+- 标题：`v0.2.1`
+- 说明：从 `CHANGELOG.md` 复制对应小节
+- 附件：`dsh-chunk-download-0.2.1.tgz`（`npm run pack:plugin` 生成）
 
 ## 4. 发布后检查清单
 
