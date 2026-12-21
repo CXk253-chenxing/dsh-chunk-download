@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { ensureKernelBinary, kernelAssetName, kernelCachePath, platformKey } from '../lib/kernel.js'
+import { ensureKernelBinary, kernelAssetName, kernelCachePath, platformKey, DEFAULT_KERNEL_VERSION } from '../lib/kernel.js'
 import { makePayload, makeTempDir, startFileServer } from './helpers.mjs'
 
 test('ensureKernelBinary：本地没有 → 从 Release 下载 → 缓存复用', async () => {
@@ -92,4 +92,28 @@ test('platformKey：x86（ia32）平台键为 linux-x86 / win32-x86（不再误�
   assert.equal(platformKey('win32', 'ia32'), 'win32-x86')
   assert.equal(platformKey('win32', 'x64'), 'win32-x64')
   assert.equal(platformKey('darwin', 'x64'), 'darwin-x64')
+})
+
+test('ensureKernelBinary：默认按 kernelVersion pin 下载（releases/download/<ver>/<asset>）', async () => {
+  const root = await makeTempDir()
+  const stateDir = path.join(root, 'state')
+  const buf = Buffer.alloc(1024 * 1024 + 32, 7)
+  let seen = ''
+  const fetchImpl = async (url) => {
+    seen = String(url)
+    return { ok: true, status: 200, arrayBuffer: async () => buf }
+  }
+  try {
+    assert.match(DEFAULT_KERNEL_VERSION, /^v\d+\.\d+\.\d+$/)
+    const res = await ensureKernelBinary({ config: { kernelVersion: 'v9.9.9' }, stateDir, fetchImpl, localResolver: () => '' })
+    assert.equal(res.source, 'download')
+    assert.ok(seen.includes('/releases/download/v9.9.9/'), `应走 pin 的 tag URL：${seen}`)
+    assert.ok(seen.endsWith(kernelAssetName()), `资产名应匹配平台：${seen}`)
+
+    // kernelVersion='' → 跟 latest
+    await ensureKernelBinary({ config: { kernelVersion: '' }, stateDir: path.join(root, 'state2'), fetchImpl, localResolver: () => '' })
+    assert.ok(seen.includes('/releases/latest/download/'), `空版本应走 latest：${seen}`)
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true })
+  }
 })

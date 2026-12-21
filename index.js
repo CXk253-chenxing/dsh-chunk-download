@@ -63,6 +63,8 @@ function resolveOptions(config = {}) {
   return {
     kernel: str('kernel', ''),
     kernelDownloadBase: str('kernelDownloadBase', ''),
+    // 内核版本 pin（默认固定到当前适配版本；置空字符串则跟 latest）
+    kernelVersion: typeof config.kernelVersion === 'string' ? config.kernelVersion.trim() : 'v0.5.5',
     rustTool: str('rustTool', ''),
     fetchImpl: typeof config.fetchImpl === 'function' ? config.fetchImpl : undefined,
     stateDir: str('stateDir', path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'chunk-download')),
@@ -82,6 +84,11 @@ function resolveOptions(config = {}) {
     promptSection: config.promptSection !== false,
     bridgeUrl: str('bridgeUrl', 'http://127.0.0.1:3091'),
     bridgeHeadersFile: str('bridgeHeadersFile', '/root/.dsh/.bridge_headers'),
+    // 安全：允许写入/校验的目录根（留空 = 只允许默认下载目录 dir）
+    allowedDirRoots: list('allowedDirRoots'),
+    // 安全：web 路由同源校验（默认开）；webToken 非空时还要求 x-chunk-download-token 头
+    webAuth: config.webAuth !== false,
+    webToken: str('webToken', ''),
   }
 }
 
@@ -218,7 +225,7 @@ export function apply(ctx, config = {}) {
     if (!kernelInit) kernelInit = (async () => {
       try {
         const ensured = await ensureKernelBinary({
-          config: { kernel: options.kernel, kernelDownloadBase: options.kernelDownloadBase },
+          config: { kernel: options.kernel, kernelDownloadBase: options.kernelDownloadBase, kernelVersion: options.kernelVersion },
           stateDir: options.stateDir,
           log,
           fetchImpl: options.fetchImpl,
@@ -442,6 +449,55 @@ export function apply(ctx, config = {}) {
   }
 
   // ---------------- 选项 / 加任务 / 等待 ----------------
+  // ---------------- 安全校验（目录白名单 / 文件名 / 请求头） ----------------
+  const allowedDirRoots = (options.allowedDirRoots.length ? options.allowedDirRoots : [options.dir]).map((p) => path.resolve(p))
+
+  function withinRoots(target, roots = allowedDirRoots) {
+    const resolved = path.resolve(String(target))
+    let real = resolved
+    try { real = fs.realpathSync(resolved) } catch {}
+    return roots.some((root) => {
+      let r = path.resolve(root)
+      try { r = fs.realpathSync(r) } catch {}
+      const inside = (p) => p === r || p.startsWith(r + path.sep)
+      return inside(resolved) || inside(real)
+    })
+  }
+
+  /** 校验并规范化下载目录：必须在 allowedDirRoots 之内。 */
+  function validateDir(dir) {
+    const abs = path.resolve(String(dir))
+    if (!withinRoots(abs)) {
+      throw new Error(`目录不在允许范围（allowedDirRoots）：${dir}；可在插件配置 allowedDirRoots 里加入该目录`)
+    }
+    return abs
+  }
+
+  /** 文件名只能是纯文件名：拒绝路径分隔符、NUL、. 与 ..（防止写到 dir 之外）。 */
+  function validateFilename(name) {
+    const value = String(name)
+    if (value === '.' || value === '..' || /[\\/\0]/.test(value)) {
+      throw new Error(`文件名不合法：${name}（只能是纯文件名，不能含路径分隔符或 ..）`)
+    }
+    return value
+  }
+
+  const FORBIDDEN_HEADERS = new Set(['host', 'content-length', 'transfer-encoding', 'connection', 'upgrade', 'te', 'trailer', 'expect'])
+  /** 过滤自定义请求头：拒绝危险头名与 CR/LF 注入。 */
+  function validateHeaders(headers) {
+    if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return undefined
+    const out = {}
+    for (const [k, v] of Object.entries(headers)) {
+      const key = String(k).trim()
+      if (!/^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/.test(key)) throw new Error(`请求头名不合法：${k}`)
+      if (FORBIDDEN_HEADERS.has(key.toLowerCase())) throw new Error(`不允许自定义请求头：${key}`)
+      const value = String(v)
+      if (/[\r\n\0]/.test(value)) throw new Error(`请求头值不合法：${key}`)
+      out[key] = value
+    }
+    return Object.keys(out).length ? out : undefined
+  }
+
   function buildOptions(input = {}) {
     const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
     const int = (v, d, min = 0) => {
@@ -451,15 +507,15 @@ export function apply(ctx, config = {}) {
     const bool = (v) => (typeof v === 'boolean' ? v : undefined)
     const strList = (v) => (Array.isArray(v) && v.length ? v.map(String).filter(Boolean) : undefined)
     const o = {
-      dir: str(input.dir) || options.dir,
-      name: str(input.filename) || str(input.name),
+      dir: validateDir(str(input.dir) || options.dir),
+      name: validateFilename(str(input.filename) || str(input.name) || ''),
       connections: int(input.connections, options.connections, 1),
       minSegmentSize: int(input.minSegmentSize, options.minSegmentSize, 1),
       speedLimit: int(input.speedLimit, 0),
       retries: input.retries === undefined ? options.retries : int(input.retries, options.retries),
       sha256: str(input.sha256),
       checksum: str(input.checksum) || str(input.sha256),
-      headers: input.headers && typeof input.headers === 'object' && !Array.isArray(input.headers) ? input.headers : undefined,
+      headers: validateHeaders(input.headers),
       proxy: str(input.proxy),
       userAgent: str(input.userAgent),
       priority: input.priority === undefined ? undefined : int(input.priority, 0, -1000000),
@@ -478,6 +534,7 @@ export function apply(ctx, config = {}) {
       httpMode: str(input.httpMode),
       http2: bool(input.http2),
     }
+    if (!o.name) delete o.name
     for (const key of Object.keys(o)) if (o[key] === undefined) delete o[key]
     return o
   }
@@ -670,13 +727,42 @@ export function apply(ctx, config = {}) {
     })
   }
 
+  /** 浏览器同源校验：Host 必须是本机回环地址；带 Origin 时必须是同源；可选 token。 */
+  function isTrustedRequest(req) {
+    if (!options.webAuth) return true
+    const headers = req?.headers || {}
+    const host = String(headers.host || headers.Host || '').trim()
+    if (!host) return false
+    const hostname = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase()
+    const loopback = hostname === 'localhost' || hostname === '::1' || hostname.startsWith('127.') || hostname.startsWith('::ffff:127.')
+    if (!loopback) return false
+    if (String(headers['sec-fetch-site'] || headers['Sec-Fetch-Site'] || '').toLowerCase() === 'cross-site') return false
+    const origin = headers.origin || headers.Origin
+    if (origin) {
+      try {
+        if (new URL(String(origin)).host !== host) return false
+      } catch {
+        return false
+      }
+    }
+    if (options.webToken) {
+      const got = headers['x-chunk-download-token'] || headers['X-Chunk-Download-Token']
+      if (String(got || '') !== options.webToken) return false
+    }
+    return true
+  }
+
   // 浏览器半身轮询用的只读/控制接口
   ctx.inject?.(['webServer'], (inner) => {
     try {
       inner.effect(() => inner.webServer.register({
         kind: 'exact',
         path: '/chunk-download/tasks',
-        handler: async (_req, res) => {
+        handler: async (req, res) => {
+          if (!isTrustedRequest(req)) {
+            sendJson(res, 403, { ok: false, error: 'forbidden' })
+            return
+          }
           try {
             await refresh()
             const tasks = visibleSnapshotsSorted(30)
@@ -690,6 +776,10 @@ export function apply(ctx, config = {}) {
         kind: 'exact',
         path: '/chunk-download/control',
         handler: async (req, res) => {
+          if (!isTrustedRequest(req)) {
+            sendJson(res, 403, { ok: false, error: 'forbidden' })
+            return
+          }
           if (req.method !== 'POST') {
             sendJson(res, 405, { ok: false, error: '只接受 POST' })
             return
@@ -713,6 +803,10 @@ export function apply(ctx, config = {}) {
         kind: 'exact',
         path: '/chunk-download/ui-log',
         handler: async (req, res) => {
+          if (!isTrustedRequest(req)) {
+            sendJson(res, 403, { ok: false, error: 'forbidden' })
+            return
+          }
           if (req.method !== 'POST') {
             sendJson(res, 405, { ok: false, error: '只接受 POST' })
             return
@@ -942,7 +1036,7 @@ export function apply(ctx, config = {}) {
         if (typeof args.userAgent === 'string' && args.userAgent) argv.push('--user-agent', args.userAgent)
         const r = await runRust(rustTool, argv, 45000)
         const parsed = parseJsonLoose(r.stdout)
-        if (parsed) return { ok: r.code === 0, tool: 'rust', result: parsed, text: r.stdout }
+        if (parsed) return { ok: r.code === 0 && parsed.implemented !== false, tool: 'rust', result: parsed, text: r.stdout }
         return { ok: false, tool: 'rust', text: (r.stderr || r.stdout || 'Rust probe 无输出').slice(0, 2000) }
       }
       // 没有 Rust 工具时回退到 Go 内核的 detect
@@ -970,6 +1064,9 @@ export function apply(ctx, config = {}) {
     async execute(args = {}) {
       const target = String(args.path ?? '')
       if (!target) throw new Error('需要 path')
+      if (!withinRoots(target)) {
+        throw new Error(`路径不在允许范围（allowedDirRoots）：${target}；可在插件配置 allowedDirRoots 里加入该目录`)
+      }
       if (!rustTool) throw new Error('找不到 Rust 工具 dsh-dl-rs')
       if (typeof args.checksum === 'string' && args.checksum.trim()) {
         const r = await runRust(rustTool, ['verify', target, '--checksum', args.checksum.trim(), '--json'], 120000)

@@ -34,7 +34,7 @@ function makeMockRequest(payload) {
   const body = Buffer.from(JSON.stringify(payload))
   return {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', host: '127.0.0.1:36969' },
     async *[Symbol.asyncIterator]() { yield body },
   }
 }
@@ -236,7 +236,7 @@ test('HTTP 接口：GET /tasks 与 POST /control', async () => {
   try {
     const started = await download.execute({ url: server.url, filename: 'api.bin' })
     const getRes = makeMockResponse()
-    await tasksHandler({ method: 'GET', headers: {} }, getRes.res)
+    await tasksHandler({ method: 'GET', headers: { host: '127.0.0.1:36969' } }, getRes.res)
     await getRes.wait()
     const payloadGet = JSON.parse(getRes.res.body)
     assert.equal(payloadGet.ok, true)
@@ -251,7 +251,7 @@ test('HTTP 接口：GET /tasks 与 POST /control', async () => {
     assert.equal(payloadPost.task.status, 'paused')
 
     const badRes = makeMockResponse()
-    await controlHandler({ method: 'GET', headers: {} }, badRes.res)
+    await controlHandler({ method: 'GET', headers: { host: '127.0.0.1:36969' } }, badRes.res)
     await badRes.wait()
     assert.equal(badRes.res.status, 405)
   } finally {
@@ -309,7 +309,9 @@ test('Rust 工具：chunk_download_probe 与 chunk_download_verify', async () =>
     assert.equal(probed.result.total, payload.length)
     assert.equal(probed.result.supportsRange, true)
 
-    const file = path.join(root, 'verify.bin')
+    const outDir = path.join(root, 'out')
+    await fsp.mkdir(outDir, { recursive: true })
+    const file = path.join(outDir, 'verify.bin')
     await fsp.writeFile(file, payload)
     const verify = tools.get('chunk_download_verify')
     const ok = await verify.execute({ path: file, checksum: `sha256:${sha256(payload)}` })
@@ -325,5 +327,57 @@ test('Rust 工具：chunk_download_probe 与 chunk_download_verify', async () =>
   } finally {
     await dispose()
     await server.close()
+  }
+})
+
+test('安全：文件名路径遍历 / 目录白名单 / 危险请求头 / 越界校验 / file 探测语义', async () => {
+  const payload = makePayload(64 * 1024)
+  const server = await startFileServer({ payload })
+  const root = await makeTempDir()
+  const outDir = path.join(root, 'out')
+  const { ctx, tools, routes, dispose } = createFakeContext()
+  apply(ctx, { dir: outDir, stateDir: path.join(root, 'state'), connections: 2, notifyOnComplete: false, allowedDirRoots: [outDir] })
+  const download = tools.get('chunk_download')
+  const verify = tools.get('chunk_download_verify')
+  const probe = tools.get('chunk_download_probe')
+  try {
+    // S1 filename 路径遍历 → 拒绝
+    for (const bad of ['../../pwned.bin', 'sub/x.bin', '..\\win.bin', '..']) {
+      await assert.rejects(download.execute({ url: server.url, filename: bad }), /文件名不合法/, `应拒绝 filename=${bad}`)
+    }
+    // S1b dir 越界 → 拒绝（白名单外的绝对路径）
+    await assert.rejects(download.execute({ url: server.url, dir: '/tmp/evil-dir' }), /目录不在允许范围/)
+    // 白名单内正常下载
+    const ok = await download.execute({ url: server.url, filename: 'ok.bin', waitMs: 30000 })
+    assert.equal(ok.ok, true)
+    assert.equal(ok.task.status, 'completed')
+    // S5 危险请求头 → 拒绝
+    await assert.rejects(download.execute({ url: server.url, headers: { Host: 'evil.example' } }), /不允许自定义请求头/)
+    await assert.rejects(download.execute({ url: server.url, headers: { 'X-Test': 'a\r\nInjected: 1' } }), /请求头值不合法/)
+    // S2 verify 越界（白名单外）→ 拒绝；白名单内可用
+    await assert.rejects(verify.execute({ path: '/etc/shadow' }), /路径不在允许范围/)
+    const okVerify = await verify.execute({ path: path.join(outDir, 'ok.bin'), checksum: `sha256:${sha256(payload)}` })
+    assert.equal(okVerify.ok, true)
+    // S2b probe file:// → ok=false（不再误报 ok）
+    const fileProbe = await probe.execute({ url: 'file:///etc/passwd' })
+    assert.equal(fileProbe.ok, false)
+    assert.equal(fileProbe.result.protocol, 'file')
+    // S4 web 路由：缺 Host / 非回环 Host / 跨站 Origin → 403
+    const tasksHandler = routes.get('/chunk-download/tasks')
+    const controlHandler = routes.get('/chunk-download/control')
+    for (const headers of [{}, { host: 'evil.example' }, { host: '127.0.0.1:36969', origin: 'http://evil.example' }, { host: '127.0.0.1:36969', 'sec-fetch-site': 'cross-site' }]) {
+      const r = makeMockResponse()
+      await tasksHandler({ method: 'GET', headers }, r.res)
+      await r.wait()
+      assert.equal(r.res.status, 403, `应拒绝 headers=${JSON.stringify(headers)}`)
+    }
+    const cross = makeMockResponse()
+    await controlHandler({ ...makeMockRequest({ action: 'clear' }), headers: { host: '127.0.0.1:36969', origin: 'http://evil.example', 'content-type': 'application/json' } }, cross.res)
+    await cross.wait()
+    assert.equal(cross.res.status, 403)
+  } finally {
+    await dispose()
+    await server.close()
+    await fsp.rm(root, { recursive: true, force: true })
   }
 })

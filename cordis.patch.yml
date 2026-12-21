@@ -9,6 +9,13 @@
         kernel: ''
         # 自动下载 Go 内核的基地址（默认内核仓库 releases/latest/download）；留空用默认
         kernelDownloadBase: ''
+        # 内核版本 pin（默认固定到当前适配版本；置空 = 跟 latest）
+        kernelVersion: 'v0.5.5'
+        # 允许写入/校验的目录根（留空 = 只允许默认下载目录 dir）
+        allowedDirRoots: []
+        # web 路由同源校验（默认开）；webToken 非空时还要求 x-chunk-download-token 头
+        webAuth: true
+        webToken: ''
         # 内核状态目录（任务状态/分片进度）
         stateDir: ''
         # 默认下载目录（留空 = ~/Downloads）

@@ -39,22 +39,36 @@
   (x86 uses the kernel release 386 assets; auto-selected since 0.5.4. Rust tools exist for linux-arm64/x64 only; on x86
   `probe` falls back to Go `detect`)
 
-## Speed (gigabit network test)
+## Speed (measured)
 
-92 MB `node-v22.0.0.tar.gz`, 16 connections, compared with aria2 (`-x16 -s16 -k1M`) in the same time window:
+**Local loopback, 512 MB (2026-12-20 independent review, no public-network jitter):**
 
-| Mirror | **Go kernel** (auto H1/H2) | aria2 |
+| Metric | Plugin group (DSH) | Kernel CLI |
+| --- | --- | --- |
+| 5-run average | **51.5 MB/s** | **64.9 MB/s** |
+| 5 runs | 57.1 / 57.1 / 54.7 / 39.5 / 49.3 | 65.2 / 66.6 / 66.1 / 59.3 / 67.4 |
+| Best of 3 extremes | 61.2 MB/s | 65.5 MB/s |
+
+- 512 MB file, 16 connections, local Go file server (no NIC); the plugin is ~26% slower than the CLI (NDJSON progress overhead), gap narrows to ~7% on sustained transfers
+- End-to-end average (size / wall time). **Instantaneous progress-bar samples are not throughput** (they can exceed 100 MB/s)
+
+**Public network, 92 MB `node-v22.0.0.tar.gz`, 16 connections (auto HTTP/1.1 vs HTTP/2):**
+
+| Mirror | **Go kernel** | aria2 (`-x16 -s16 -k1M`) |
 | --- | --- | --- |
 | Huawei Cloud | **18.6 MB/s** | 10.9 MB/s |
 | npmmirror | **23.5 MB/s** | 9.7 MB/s |
 | Tencent Cloud | **21.4 MB/s** | 9.6 MB/s |
 | Aliyun | **10.6 MB/s** (auto HTTP/2) | fails |
 
-- Single-connection baseline 1.5–5 MB/s; **old 0.4.x Node engine 5–6 MB/s → now 10.6–23.5 MB/s**
-- CDNs throttle the two protocols in opposite ways (Aliyun limits HTTP/1.1 to ~75 KB/s; npmmirror limits
-  HTTP/2 to ~2 MB/s) → the kernel probes a small range over both and picks the faster protocol
-- 27.8 MB file: 8–10 MB/s with 16 connections, 9–11 MB/s with 32 (source-side aggregate limit); aria2 7–10 MB/s
-- 16 connections / hostLimit 32 defaults; all connections start immediately
+## Security
+
+- **File names**: plain file names only (no `/`, `\`, `..`); nothing is written outside the download directory
+- **Directory allowlist**: `dir` must stay under `allowedDirRoots` (default: the configured `dir`; add more roots in config)
+- **Verify paths**: `chunk_download_verify` `path` is restricted to `allowedDirRoots` too
+- **Headers**: `Host` / `Content-Length` / `Transfer-Encoding` etc. cannot be overridden; CR/LF rejected
+- **Web routes**: `/chunk-download/{tasks,control,ui-log}` enforce same-origin (loopback Host, same Origin, no `Sec-Fetch-Site: cross-site`); optional `webToken`
+- **Kernel pin**: downloads `releases/download/<kernelVersion>/` (currently `v0.5.4`) and checks the reported version; set empty to follow `latest`
 
 ## References & thanks
 

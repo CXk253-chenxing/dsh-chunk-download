@@ -36,22 +36,42 @@
   `~/.dsh/chunk-download/bin/<platform>/`；也可用配置 `kernel` / 环境变量 `DSH_DL_KERNEL` 指定，`kernelDownloadBase` 换下载源
 - **平台**：`linux-arm64 / linux-x64 / linux-x86(386)`、`darwin-arm64 / darwin-x64`、`win32-x64 / win32-x86(386)`（x86 需内核 Release 的 386 资产，插件 0.5.4 起自动选择；Rust 工具只有 linux-arm64/x64，x86 上 `probe` 回退 Go `detect`）
 
-## 速度（千兆网络实测）
+## 速度（实测）
 
-92MB `node-v22.0.0.tar.gz`，16 连接，同一时段与 aria2（`-x16 -s16 -k1M`）对比：
+### 本地回环 512MB（2026-12-20 第三方复核，排除公网波动）
 
-| 源站 | **Go 内核**（自动选 HTTP 协议） | aria2 |
+| 指标 | 插件组（DSH 条件） | 内核 CLI 直连 |
+| --- | --- | --- |
+| 5 轮平均 | **51.5 MB/s** | **64.9 MB/s** |
+| 5 轮明细 | 57.1 / 57.1 / 54.7 / 39.5 / 49.3 | 65.2 / 66.6 / 66.1 / 59.3 / 67.4 |
+| 三次极限最大 | 61.2 MB/s | 65.5 MB/s |
+
+- 512MB 文件、16 连接、本地 Go 文件服务器（不走网卡）；插件组比内核直连慢约 26%（NDJSON 进度上报开销），大文件持续传输时差距缩小到约 7%
+- 端到端平均口径（文件大小 ÷ 总耗时）。**瞬时峰值 ≠ 平均吞吐**：进度条某秒采样可能到 100+ MB/s，不能与平均速度横向比较
+
+### 公网 92MB `node-v22.0.0.tar.gz`（16 连接，自动选 HTTP 协议）
+
+| 源站 | **Go 内核** | aria2（`-x16 -s16 -k1M`） |
 | --- | --- | --- |
 | 华为云 | **18.6 MB/s** | 10.9 MB/s |
 | npmmirror | **23.5 MB/s** | 9.7 MB/s |
 | 腾讯云 | **21.4 MB/s** | 9.6 MB/s |
 | 阿里云 | **10.6 MB/s**（自动选 HTTP/2） | 失败 |
 
-- 单连接基线 1.5–5 MB/s；**旧 0.4.x Node 引擎 5–6 MB/s → 现在 10.6–23.5 MB/s**
+- 单连接基线 1.5–5 MB/s；**旧 0.4.x Node 引擎 5–6 MB/s → 现在 10.6–23.5 MB/s**；另一轮公网 92MB 全程平均约 31 MB/s
 - 不同 CDN 的限速策略相反：Aliyun 把 HTTP/1.1 限到约 75 KB/s（HTTP/2 才有 5.7 MB/s），
   npmmirror 反过来把 HTTP/2 限到约 2 MB/s（HTTP/1.1 有 15–23 MB/s）→ 内核下载前用对端小样本测速，自动选更快的协议
-- 27.8MB 小文件：16 连接 8–10 MB/s、32 连接 9–11 MB/s（受源站的聚合带宽限制），aria2 对照 7–10 MB/s
 - 默认 16 连接 / hostLimit 32；起步直接开满连接
+
+## 安全
+
+- **文件名**：只能是纯文件名（拒绝 `/`、`\`、`..`），不会写到下载目录之外
+- **目录白名单**：`dir` 必须落在 `allowedDirRoots` 内（默认只允许配置的 `dir`，可在插件配置里加更多目录）
+- **校验路径**：`chunk_download_verify` 的 `path` 同样限制在 `allowedDirRoots` 内
+- **请求头**：禁止自定义 `Host` / `Content-Length` / `Transfer-Encoding` 等危险头，拒绝 CR/LF 注入
+- **web 路由**：`/chunk-download/{tasks,control,ui-log}` 做同源校验（Host 必须本机回环、Origin 同源、拒绝 `Sec-Fetch-Site: cross-site`），可配 `webToken` 再加 token
+- **内核版本 pin**：默认按 `kernelVersion`（当前 `v0.5.5`）从 `releases/download/<tag>/` 下载并校验自报版本；置空才跟 `latest`
+- 已知取舍：`probe` 的 `file://` 返回 `ok=false`；`headers` 允许自定义 Cookie/UA 等常规头（SSRF 风险由调用方约束）
 
 ## 参考与致谢
 

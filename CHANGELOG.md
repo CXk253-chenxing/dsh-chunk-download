@@ -2,6 +2,23 @@
 
 版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)；本项目处于 `0.x`，接口仍可能调整。
 
+## [0.5.6] - 2026-12-21
+
+安全加固 + 文档测试数据更新（依据 2026-12-20 第三方复核报告）：
+
+- **S1 文件名路径遍历**：`filename`/`name` 只接受纯文件名，拒绝 `/`、`\`、`..`（内核 `Add` 同样校验，`reserveName`/BT/Metalink 名称统一清洗）。
+- **S1b 目录白名单**：新增 `allowedDirRoots` 配置（默认只允许 `dir`）；`dir` 不在范围内直接拒绝并提示如何配置。
+- **S2 verify 任意文件**：`chunk_download_verify` 的 `path` 限制在 `allowedDirRoots` 内。
+- **S2b probe file://**：Rust `probe` 对未实现协议返回非 0，工具 `ok=false`（不再误导）。
+- **S4 web 路由无鉴权**：`/chunk-download/{tasks,control,ui-log}` 加同源校验（Host 必须回环、Origin 同源、拒绝 `Sec-Fetch-Site: cross-site`），可选 `webToken`。
+- **S5 headers 注入**：拒绝 `Host`/`Content-Length`/`Transfer-Encoding`/`Connection` 等危险头名与 CR/LF 值。
+- **P1 内核版本 pin**：新增 `kernelVersion`（默认 `v0.5.5`，置空跟 latest）；按 `releases/download/<tag>/` 下载，并在下载后校验二进制 `version`。
+- **P2 ED2K detect 文案**：内核 `detect` 对 `ed2k://`、`.meta4` 不再报 "not implemented yet"（内核 0.5.5）。
+- **Metalink**：支持 RFC 5854 `<files><file/></files>` 包裹（内核 0.5.5）。
+- 自带 linux-arm64 内核更新到 **0.5.5**。
+- 文档：README 速度数据换成 2026-12-20 复核结果（本地 512MB：插件 51.5 / 内核 64.9 MB/s；公网 92MB 10.6–23.5 MB/s；瞬时峰值 ≠ 平均），新增「安全」章节。
+- 测试：插件 16 个用例（新增安全用例 + 内核 pin URL 用例）；内核 42 个（新增 4 个）。
+
 ## [0.5.5] - 2026-12-19
 
 - **内核版本对齐**：自带 `bin/linux-arm64/dsh-dl` 更新为 **0.5.4** 构建（与内核仓库 Release `v0.5.4` 一致）；离线全平台包同步换用 0.5.4 的 7 平台内核。

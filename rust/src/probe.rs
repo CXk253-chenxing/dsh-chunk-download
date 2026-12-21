@@ -226,7 +226,8 @@ pub fn run_probe(url: &str, headers: &[(String, String)], user_agent: Option<&st
         "probedBy": "rust",
     });
     if !implemented {
-        return (out, true);
+        // 未实现的协议（file:// 等）返回非 0，避免 ok=true 的语义误导
+        return (out, false);
     }
     let is_http = proto == "http" || proto == "https";
     if !is_http {
