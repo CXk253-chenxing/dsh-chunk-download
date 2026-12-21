@@ -2,6 +2,33 @@
 
 版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)；本项目处于 `0.x`，接口仍可能调整。
 
+## [0.6.0] - 2026-12-21
+
+跨度较大的一次更新（NDJSON 协议不变，插件仍走 NDJSON over stdio）：
+
+- **总进度显示**：`summaryOf` 增加 `activeTasks/activeTotal/activeDone/activeProgress/activeEta/unknownTotal`；
+  工具栏进度条、标题栏胶囊、侧边栏、任务面板在多个任务时显示聚合总进度（已下载/总大小 + 总速度 + 剩余），
+  `chunk_download_status` 列表也输出「总进度」行（大小未知的任务单独计数）。
+- **内核 aria2 JSON-RPC 兼容层（内核 0.6.0）**：`dsh-dl rpc` 独立子命令（HTTP `/jsonrpc`，默认 127.0.0.1:6800），
+  实现 addUri/addTorrent/addMetalink/tellStatus/tellActive/tellWaiting/tellStopped/pause/unpause/remove/
+  getGlobalStat/changeGlobalOption/system.multicall 等；**走与 NDJSON 相同的引擎分发，支持全部协议**
+  （HTTP/HTTPS、FTP/FTPS、SFTP、Metalink、HLS、DASH、BT/magnet、ED2K）；**插件不启用它**（`serve` 不启动任何 HTTP 服务），两者互不干扰。
+- **NDJSON 协议防呆（内核 0.6.0）**：`serve` 拒绝内联二进制（`data`/`content`/`bytes`/`torrent`/`torrentBase64`/`sha256Bytes`），
+  提示用文件路径/共享内存/fd；本地 `.torrent`/`.meta4` 支持直接传路径（绝对路径或 `file://`）。协议文档：内核仓库 `docs/ndjson-protocol.md`。
+- **内核版本兼容性**：`isKernelVersionCompatible` / `parseKernelVersion`——同主版本（0.x 同次版本）即兼容，
+  非破坏性更新直接复用（期望 0.6.0 接受 0.6.x，拒绝 0.5.x / 0.7.x）；不兼容才重新获取。pin 默认 `v0.6.0`。
+- 自带 linux-arm64 内核更新到 **0.6.0**；`kernelVersion` 配置默认 `v0.6.0`。
+- **安全加固（子代理审查后补）**：
+  - 目录/校验路径用 realpath 判定（符号链接指向白名单外一律拒绝）；`export`/`remove` 同样校验；`remove` 拒绝删除白名单外文件
+  - 文件名校验补充 Windows 规则（非法字符 `<>:"|?*`、控制字符、尾随点/空格、保留设备名 CON/PRN/AUX/NUL/COM1-9/LPT1-9、长度 255）
+  - web 同源校验修正：回环判断用精确 IPv4 `127.0.0.0/8` / `::1`（不再接受 `127.0.0.1.evil.com`）；POST 必须带同源 `Origin`（或配 `webToken`）
+  - `probe` 的 headers/UA 走同一套校验；`ui-log` 32KB 上限 + 256KB 轮转
+  - 本地 `.torrent`/`.meta4` 源路径限制在 `allowedLocalRoots`（默认同 `allowedDirRoots`）
+  - 内核版本兼容：同系列且**不低于**期望版本（旧 patch 拒绝）；读不到版本视为不可用；下载后校验 `SHA256SUMS`（Release 提供时）
+  - 连接数上限 64（插件 + 内核）；`nameFromURL` 解码后取末段并清洗
+  - 新增 `sshHostKey` / `sshKnownHosts` / `sshInsecureIgnoreHostKey` 工具参数（SFTP 主机密钥校验）
+- 测试：插件 18 个用例（新增版本兼容 2 个）；内核 42 + 4（aria2）个用例。
+
 ## [0.5.6] - 2026-12-21
 
 安全加固 + 文档测试数据更新（依据 2026-12-20 第三方复核报告）：

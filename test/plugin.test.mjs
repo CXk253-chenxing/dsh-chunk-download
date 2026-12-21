@@ -34,7 +34,7 @@ function makeMockRequest(payload) {
   const body = Buffer.from(JSON.stringify(payload))
   return {
     method: 'POST',
-    headers: { 'content-type': 'application/json', host: '127.0.0.1:36969' },
+    headers: { 'content-type': 'application/json', host: '127.0.0.1:36969', origin: 'http://127.0.0.1:36969' },
     async *[Symbol.asyncIterator]() { yield body },
   }
 }
@@ -347,6 +347,33 @@ test('安全：文件名路径遍历 / 目录白名单 / 危险请求头 / 越�
     }
     // S1b dir 越界 → 拒绝（白名单外的绝对路径）
     await assert.rejects(download.execute({ url: server.url, dir: '/tmp/evil-dir' }), /目录不在允许范围/)
+    // Windows 盘符/ADS 冒号也拒绝
+    await assert.rejects(download.execute({ url: server.url, filename: 'C:evil.bin' }), /文件名不合法/)
+    // 本地 .torrent/.meta4 源路径必须在允许范围内
+    await assert.rejects(download.execute({ url: '/etc/passwd.torrent' }), /本地路径不在允许范围/)
+    // probe 的 headers 同样校验（Host 头 / CRLF）
+    await assert.rejects(probe.execute({ url: server.url, headers: { Host: 'evil' } }), /不允许自定义请求头/)
+    // Windows 保留设备名 / 尾随点 / 非法字符 → 拒绝
+    for (const bad of ['CON.bin', 'con.txt', 'NUL', 'a:b.bin', 'a.b.']) {
+      await assert.rejects(download.execute({ url: server.url, filename: bad }), /文件名不合法/, `应拒绝 filename=${bad}`)
+    }
+    // 符号链接越界（白名单内的链接指向外部）→ 拒绝
+    try {
+      await fsp.mkdir(outDir, { recursive: true })
+      const outsideFile = path.join(root, 'outside.bin')
+      await fsp.writeFile(outsideFile, payload)
+      const linkFile = path.join(outDir, 'link.bin')
+      await fsp.symlink(outsideFile, linkFile)
+      await assert.rejects(verify.execute({ path: linkFile }), /路径不在允许范围/)
+      const outsideDir = path.join(root, 'outside-dir')
+      await fsp.mkdir(outsideDir, { recursive: true })
+      const linkDir = path.join(outDir, 'linkdir')
+      await fsp.symlink(outsideDir, linkDir)
+      await assert.rejects(download.execute({ url: server.url, dir: linkDir }), /目录不在允许范围/)
+    } catch (e) {
+      if (!/EPERM|EACCES|not permitted|operation not permitted/i.test(String(e?.message || e))) throw e
+      // Windows 无权限建符号链接时跳过
+    }
     // 白名单内正常下载
     const ok = await download.execute({ url: server.url, filename: 'ok.bin', waitMs: 30000 })
     assert.equal(ok.ok, true)
@@ -375,6 +402,16 @@ test('安全：文件名路径遍历 / 目录白名单 / 危险请求头 / 越�
     await controlHandler({ ...makeMockRequest({ action: 'clear' }), headers: { host: '127.0.0.1:36969', origin: 'http://evil.example', 'content-type': 'application/json' } }, cross.res)
     await cross.wait()
     assert.equal(cross.res.status, 403)
+    // POST 缺 Origin → 403（非浏览器调用请配 webToken）
+    const noOrigin = makeMockResponse()
+    await controlHandler({ ...makeMockRequest({ action: 'clear' }), headers: { host: '127.0.0.1:36969', 'content-type': 'application/json' } }, noOrigin.res)
+    await noOrigin.wait()
+    assert.equal(noOrigin.res.status, 403)
+    // 伪造回环前缀 Host（127.0.0.1.evil.com）→ 403
+    const fakeLoop = makeMockResponse()
+    await tasksHandler({ method: 'GET', headers: { host: '127.0.0.1.evil.com' } }, fakeLoop.res)
+    await fakeLoop.wait()
+    assert.equal(fakeLoop.res.status, 403)
   } finally {
     await dispose()
     await server.close()

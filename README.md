@@ -28,9 +28,11 @@
 - **队列 / 批量 / 超时 / 重试 / 失败清理**：批量最多 50 条，单条失败不影响其余
 - **代理**：手动 `proxy`；`autoProxy` 境外走代理、境内直连
 - **通知 / 导出**：完成或失败时发送手机通知栏；`export` 将文件保存到手机 `Download/DeepSeekHarness`
-- **界面**：工具栏进度条 + 完成提示、会话标题栏进度胶囊、侧边栏入口、任务面板（暂停 / 继续 / 重试 / 取消 / 导出 / 清理已完成 / 全局限速）
+- **界面**：工具栏进度条 + 完成提示、会话标题栏进度胶囊、侧边栏入口、任务面板（暂停 / 继续 / 重试 / 取消 / 导出 / 清理已完成 / 全局限速）；
+  多任务时显示**总进度**（聚合已下载 / 总大小 + 总速度 + 剩余时间），`chunk_download_status` 也输出总进度行
 - **工具（agent）**：`chunk_download` · `chunk_download_status` · `chunk_download_control` · `chunk_download_wait` ·
   `chunk_download_probe`（Rust） · `chunk_download_verify`（Rust）
+- **内核侧**：`dsh-dl serve`（NDJSON over stdio，插件用）/ `dsh-dl rpc`（aria2 JSON-RPC 兼容，独立进程）；协议文档见内核仓库 `docs/`
 - **自动获取 Go 内核**：插件自带 `bin/<os>-<arch>/dsh-dl`（本项目含 linux-arm64）；其它平台或缺失时自动从
   [dsh-dl-kernel Releases](https://github.com/CXk253-chenxing/dsh-dl-kernel/releases) 下载当前平台二进制并缓存到
   `~/.dsh/chunk-download/bin/<platform>/`；也可用配置 `kernel` / 环境变量 `DSH_DL_KERNEL` 指定，`kernelDownloadBase` 换下载源
@@ -65,12 +67,17 @@
 
 ## 安全
 
-- **文件名**：只能是纯文件名（拒绝 `/`、`\`、`..`），不会写到下载目录之外
-- **目录白名单**：`dir` 必须落在 `allowedDirRoots` 内（默认只允许配置的 `dir`，可在插件配置里加更多目录）
-- **校验路径**：`chunk_download_verify` 的 `path` 同样限制在 `allowedDirRoots` 内
-- **请求头**：禁止自定义 `Host` / `Content-Length` / `Transfer-Encoding` 等危险头，拒绝 CR/LF 注入
-- **web 路由**：`/chunk-download/{tasks,control,ui-log}` 做同源校验（Host 必须本机回环、Origin 同源、拒绝 `Sec-Fetch-Site: cross-site`），可配 `webToken` 再加 token
-- **内核版本 pin**：默认按 `kernelVersion`（当前 `v0.5.5`）从 `releases/download/<tag>/` 下载并校验自报版本；置空才跟 `latest`
+- **文件名**：只能是纯文件名（拒绝 `/`、`\`、`..`、控制字符、Windows 非法字符 `<>:"|?*`、尾随点/空格、Windows 保留设备名 CON/PRN/AUX/NUL/COM1-9/LPT1-9），不会写到下载目录之外
+- **目录白名单**：`dir` 必须落在 `allowedDirRoots` 内（默认只允许配置的 `dir`，可在插件配置里加更多目录）；校验用 realpath（符号链接指向白名单外会被拒绝）
+- **校验路径 / 导出 / 删除**：`chunk_download_verify` 的 `path`、`export`、`remove` 删除的文件都限制在 `allowedDirRoots` 内
+- **本地源路径**：`.torrent`/`.meta4` 的本地路径限制在 `allowedLocalRoots`（默认同 `allowedDirRoots`）
+- **请求头**：禁止自定义 `Host` / `Content-Length` / `Transfer-Encoding` 等危险头，拒绝 CR/LF；上限 64 个 / 8KB；`probe` 的 headers 同样校验
+- **web 路由**：`/chunk-download/{tasks,control,ui-log}` 做同源校验（Host 必须回环或 webServer origin、`Sec-Fetch-Site: cross-site` 拒绝；POST 必须带同源 `Origin`，或配 `webToken` 用 `x-chunk-download-token`）；`ui-log` 限 32KB 并 256KB 轮转
+- **内核版本 pin + 兼容性**：默认按 `kernelVersion`（当前 `v0.6.0`）从 `releases/download/<tag>/` 下载；
+  版本校验按兼容规则（同主版本；0.x 需同次版本且不低于期望），并校验二进制自报版本；Release 提供 `SHA256SUMS` 时校验哈希；置空才跟 `latest`
+- **NDJSON 协议防呆**：`serve` 只传控制信息，字段白名单（`op/id/url/urls/rate/options`，options 也有白名单），拒绝内联二进制；本地 `.torrent`/`.meta4` 用文件路径传入；大块数据走文件/共享内存/fd
+- **内核侧协议安全（0.6.0）**：SFTP 主机密钥校验（`sshHostKey` / known_hosts，默认拒绝未知主机）；ED2K/FTP/SFTP/HLS/DASH 派生名统一清洗；写入前拒绝符号链接（.part/final）；跨主机子请求不发送敏感头（Cookie/Authorization/X-SSH-Key 等）+ 重定向最多 10 跳；HLS/DASH 分片数/大小上限与并发上限（防 OOM）；ffmpeg 用临时文件 + 协议白名单 + `-nostdin`；状态文件 0600
+- **aria2 JSON-RPC 兼容层**：内核另有独立子命令 `dsh-dl rpc`（默认 `127.0.0.1:6800/jsonrpc`，兼容 AriaNg 等客户端）；**插件始终走 NDJSON over stdio，不启用 RPC**，两者互不干扰
 - 已知取舍：`probe` 的 `file://` 返回 `ok=false`；`headers` 允许自定义 Cookie/UA 等常规头（SSRF 风险由调用方约束）
 
 ## 参考与致谢

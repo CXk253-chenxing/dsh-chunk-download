@@ -26,7 +26,7 @@ import path from 'node:path'
 import fsp from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { KernelClient, ensureKernelBinary, platformKey } from './lib/kernel.js'
+import { KernelClient, ensureKernelBinary, platformKey, DEFAULT_KERNEL_VERSION } from './lib/kernel.js'
 import { formatTaskBlock, formatTaskList, formatSpeed } from './lib/format.js'
 
 export const name = 'chunk-download'
@@ -64,7 +64,7 @@ function resolveOptions(config = {}) {
     kernel: str('kernel', ''),
     kernelDownloadBase: str('kernelDownloadBase', ''),
     // 内核版本 pin（默认固定到当前适配版本；置空字符串则跟 latest）
-    kernelVersion: typeof config.kernelVersion === 'string' ? config.kernelVersion.trim() : 'v0.5.5',
+    kernelVersion: typeof config.kernelVersion === 'string' ? config.kernelVersion.trim() : DEFAULT_KERNEL_VERSION,
     rustTool: str('rustTool', ''),
     fetchImpl: typeof config.fetchImpl === 'function' ? config.fetchImpl : undefined,
     stateDir: str('stateDir', path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'chunk-download')),
@@ -86,6 +86,8 @@ function resolveOptions(config = {}) {
     bridgeHeadersFile: str('bridgeHeadersFile', '/root/.dsh/.bridge_headers'),
     // 安全：允许写入/校验的目录根（留空 = 只允许默认下载目录 dir）
     allowedDirRoots: list('allowedDirRoots'),
+    // 安全：允许作为本地 .torrent/.meta4 源路径的目录根（留空 = 同 allowedDirRoots）
+    allowedLocalRoots: list('allowedLocalRoots'),
     // 安全：web 路由同源校验（默认开）；webToken 非空时还要求 x-chunk-download-token 头
     webAuth: config.webAuth !== false,
     webToken: str('webToken', ''),
@@ -158,8 +160,13 @@ function parseJsonLoose(text) {
 function nameFromURL(raw) {
   try {
     const u = new URL(raw)
-    const seg = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || '')
-    return seg || 'download.bin'
+    const rawSeg = u.pathname.split('/').filter(Boolean).pop() || ''
+    let seg = rawSeg
+    try { seg = decodeURIComponent(rawSeg) } catch {}
+    // 解码后可能含 / 或 \：只取最后一段；. / .. / NUL / 盘符冒号一律回退
+    seg = seg.split(/[\\/]/).pop() || ''
+    if (!seg || seg === '.' || seg === '..' || /[\0:]/.test(seg)) return 'download.bin'
+    return seg
   } catch {
     return 'download.bin'
   }
@@ -300,6 +307,9 @@ export function apply(ctx, config = {}) {
     const name = raw.name || nameFromURL(raw.url)
     const dir = raw.dir || options.dir
     const paths = Array.isArray(raw.files) && raw.files.length ? raw.files : [path.join(dir, name)]
+    for (const p of paths) {
+      if (!withinRoots(p)) throw new Error(`路径不在允许范围（allowedDirRoots）：${p}`)
+    }
     const results = []
     for (const p of paths) {
       const r = await bridgeCall(`/app/export?path=${encodeURIComponent(p)}`, 60000)
@@ -365,10 +375,33 @@ export function apply(ctx, config = {}) {
   }
 
   function summaryOf(list) {
-    const summary = { total: list.length, queued: 0, downloading: 0, paused: 0, completed: 0, failed: 0, canceled: 0, activeSpeed: 0 }
+    const summary = {
+      total: list.length, queued: 0, downloading: 0, paused: 0, completed: 0, failed: 0, canceled: 0,
+      activeSpeed: 0,
+      // 总进度（所有未结束任务聚合）：activeDone / activeTotal；unknownTotal 为总大小未知的任务数
+      activeTasks: 0, activeTotal: 0, activeDone: 0, activeProgress: 0, activeEta: null, unknownTotal: 0,
+    }
     for (const t of list) {
       if (summary[t.status] !== undefined) summary[t.status] += 1
+      const active = t.status === 'downloading' || t.status === 'queued' || t.status === 'paused'
       if (t.status === 'downloading') summary.activeSpeed += Number(t.speed) || 0
+      if (!active) continue
+      summary.activeTasks += 1
+      const total = Number(t.total) || 0
+      const done = Number(t.downloaded) || 0
+      if (total > 0) {
+        summary.activeTotal += total
+        summary.activeDone += Math.min(done, total)
+      } else {
+        summary.unknownTotal += 1
+        summary.activeDone += done
+      }
+    }
+    if (summary.activeTotal > 0) {
+      summary.activeProgress = Math.min(1, summary.activeDone / summary.activeTotal)
+      if (summary.activeSpeed > 0) {
+        summary.activeEta = Math.max(0, (summary.activeTotal - summary.activeDone) / summary.activeSpeed)
+      }
     }
     return summary
   }
@@ -452,15 +485,30 @@ export function apply(ctx, config = {}) {
   // ---------------- 安全校验（目录白名单 / 文件名 / 请求头） ----------------
   const allowedDirRoots = (options.allowedDirRoots.length ? options.allowedDirRoots : [options.dir]).map((p) => path.resolve(p))
 
+  const localAllowedRoots = options.allowedLocalRoots.length ? options.allowedLocalRoots.map((p) => path.resolve(p)) : allowedDirRoots
+
+  /** 解析真实路径：不存在的尾部逐级回退到最深已存在祖先再拼回（符号链接在已存在段生效）。 */
+  function realResolve(target) {
+    let cur = path.resolve(String(target))
+    const tail = []
+    for (;;) {
+      try {
+        const r = fs.realpathSync(cur)
+        return tail.length ? path.join(r, ...tail.reverse()) : r
+      } catch {}
+      const parent = path.dirname(cur)
+      if (parent === cur) return path.resolve(String(target))
+      tail.push(path.basename(cur))
+      cur = parent
+    }
+  }
+
   function withinRoots(target, roots = allowedDirRoots) {
-    const resolved = path.resolve(String(target))
-    let real = resolved
-    try { real = fs.realpathSync(resolved) } catch {}
+    const real = realResolve(target)
     return roots.some((root) => {
-      let r = path.resolve(root)
-      try { r = fs.realpathSync(r) } catch {}
-      const inside = (p) => p === r || p.startsWith(r + path.sep)
-      return inside(resolved) || inside(real)
+      const rr = realResolve(root)
+      const prefix = rr.endsWith(path.sep) ? rr : rr + path.sep
+      return real === rr || real.startsWith(prefix)
     })
   }
 
@@ -474,11 +522,16 @@ export function apply(ctx, config = {}) {
   }
 
   /** 文件名只能是纯文件名：拒绝路径分隔符、NUL、. 与 ..（防止写到 dir 之外）。 */
+  const WINDOWS_RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i
   function validateFilename(name) {
     const value = String(name)
-    if (value === '.' || value === '..' || /[\\/\0]/.test(value)) {
-      throw new Error(`文件名不合法：${name}（只能是纯文件名，不能含路径分隔符或 ..）`)
+    if (value === '.' || value === '..' || /[\\/:*?"<>|\0-\x1f]/.test(value)) {
+      throw new Error(`文件名不合法：${name}（只能是纯文件名，不能含路径分隔符、控制字符或 Windows 非法字符）`)
     }
+    if (value.length > 255) throw new Error(`文件名过长（上限 255）：${value.slice(0, 32)}…`)
+    if (/[. ]$/.test(value)) throw new Error(`文件名不合法：${name}（不能以点或空格结尾）`)
+    const base = value.split('.')[0]
+    if (WINDOWS_RESERVED.test(base)) throw new Error(`文件名不合法：${name}（Windows 保留设备名）`)
     return value
   }
 
@@ -487,11 +540,15 @@ export function apply(ctx, config = {}) {
   function validateHeaders(headers) {
     if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return undefined
     const out = {}
-    for (const [k, v] of Object.entries(headers)) {
+    const entries = Object.entries(headers)
+    if (entries.length > 64) throw new Error('请求头过多（上限 64 个）')
+    for (const [k, v] of entries) {
       const key = String(k).trim()
+      if (key.length > 128) throw new Error(`请求头名过长：${key.slice(0, 32)}…`)
       if (!/^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/.test(key)) throw new Error(`请求头名不合法：${k}`)
       if (FORBIDDEN_HEADERS.has(key.toLowerCase())) throw new Error(`不允许自定义请求头：${key}`)
       const value = String(v)
+      if (value.length > 8192) throw new Error(`请求头值过长：${key}`)
       if (/[\r\n\0]/.test(value)) throw new Error(`请求头值不合法：${key}`)
       out[key] = value
     }
@@ -509,8 +566,8 @@ export function apply(ctx, config = {}) {
     const o = {
       dir: validateDir(str(input.dir) || options.dir),
       name: validateFilename(str(input.filename) || str(input.name) || ''),
-      connections: int(input.connections, options.connections, 1),
-      minSegmentSize: int(input.minSegmentSize, options.minSegmentSize, 1),
+      connections: Math.min(64, int(input.connections, options.connections, 1)),
+      minSegmentSize: Math.max(16 * 1024, int(input.minSegmentSize, options.minSegmentSize, 1)),
       speedLimit: int(input.speedLimit, 0),
       retries: input.retries === undefined ? options.retries : int(input.retries, options.retries),
       sha256: str(input.sha256),
@@ -533,6 +590,9 @@ export function apply(ctx, config = {}) {
       maxBandwidth: input.maxBandwidth ? int(input.maxBandwidth, 0) : undefined,
       httpMode: str(input.httpMode),
       http2: bool(input.http2),
+      sshHostKey: str(input.sshHostKey),
+      sshKnownHosts: str(input.sshKnownHosts),
+      sshInsecureIgnoreHostKey: bool(input.sshInsecureIgnoreHostKey),
     }
     if (!o.name) delete o.name
     for (const key of Object.keys(o)) if (o[key] === undefined) delete o[key]
@@ -563,12 +623,29 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  /** 本地源路径（file:// 或绝对路径）→ 文件路径；不是本地路径返回 ''。 */
+  function localUrlPath(raw) {
+    const s = String(raw ?? '').trim()
+    if (s.startsWith('file://')) {
+      try { return fileURLToPath(s) } catch { return s.slice(7) }
+    }
+    if (!s.includes('://') && path.isAbsolute(s)) return s
+    return ''
+  }
+
   async function addTasks(input = {}) {
     const urls = []
     if (Array.isArray(input.urls)) urls.push(...input.urls.map((u) => String(u ?? '').trim()).filter(Boolean))
     if (typeof input.url === 'string' && input.url.trim()) urls.push(input.url.trim())
     if (urls.length === 0) throw new Error('需要 url 或 urls（至少一条下载地址）')
     if (urls.length > 50) throw new Error(`一次最多 50 条，收到 ${urls.length} 条`)
+    // 本地 .torrent/.meta4 源路径：限制在 allowedLocalRoots（默认同 allowedDirRoots）
+    for (const u of urls) {
+      const lp = localUrlPath(u)
+      if (lp && !withinRoots(lp, localAllowedRoots)) {
+        throw new Error(`本地路径不在允许范围（allowedLocalRoots / allowedDirRoots）：${lp}`)
+      }
+    }
     const opts = buildOptions(input)
     const k = await getKernel()
     const res = await k.request({ op: 'add', urls, options: opts }, 120000)
@@ -597,14 +674,23 @@ export function apply(ctx, config = {}) {
   async function removeFiles(id, deleteFile) {
     const t = state.tasks.get(id)
     if (!t) return
-    const name = t.name || nameFromURL(t.url || '')
+    let name = t.name || nameFromURL(t.url || '')
+    try { name = validateFilename(name) } catch { return }
+    if (!name || name === '.' || name === '..') return
     const dir = t.dir || options.dir
     const targets = [path.join(dir, name + '.part')]
     if (deleteFile) {
       targets.push(path.join(dir, name))
       for (const f of Array.isArray(t.files) ? t.files : []) targets.push(f)
     }
-    for (const p of targets) await fsp.rm(p, { force: true, recursive: true }).catch(() => {})
+    const dirReal = realResolve(dir)
+    for (const p of targets) {
+      if (!withinRoots(p) || realResolve(p) === dirReal) {
+        log('warn', `跳过删除：路径不在 allowedDirRoots 内或指向目录本身：${p}`)
+        continue
+      }
+      await fsp.rm(p, { force: true, recursive: true }).catch(() => {})
+    }
   }
 
   /** 统一控制入口：工具和 HTTP 路由共用。 */
@@ -649,6 +735,9 @@ export function apply(ctx, config = {}) {
           await waitStatus(id, (x) => TERMINAL.has(x.status), 8000)
         }
         await refresh()
+        if (deleteFile && !withinRoots(t.dir || options.dir)) {
+          throw new Error(`任务目录不在允许范围（allowedDirRoots）：${t.dir || options.dir}；不能删除其文件`)
+        }
         await removeFiles(id, deleteFile)
         state.hidden.add(id)
         persistHidden()
@@ -728,26 +817,34 @@ export function apply(ctx, config = {}) {
   }
 
   /** 浏览器同源校验：Host 必须是本机回环地址；带 Origin 时必须是同源；可选 token。 */
+  let extraTrustedHost = ''
+  function isLoopbackHostname(hostname) {
+    if (hostname === 'localhost' || hostname === '::1') return true
+    if (/^127(\.\d{1,3}){3}$/.test(hostname)) return true
+    if (/^::ffff:127(\.\d{1,3}){3}$/.test(hostname)) return true
+    return false
+  }
   function isTrustedRequest(req) {
     if (!options.webAuth) return true
     const headers = req?.headers || {}
     const host = String(headers.host || headers.Host || '').trim()
     if (!host) return false
     const hostname = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase()
-    const loopback = hostname === 'localhost' || hostname === '::1' || hostname.startsWith('127.') || hostname.startsWith('::ffff:127.')
-    if (!loopback) return false
+    if (!isLoopbackHostname(hostname) && host !== extraTrustedHost) return false
     if (String(headers['sec-fetch-site'] || headers['Sec-Fetch-Site'] || '').toLowerCase() === 'cross-site') return false
+    const method = String(req?.method || 'GET').toUpperCase()
     const origin = headers.origin || headers.Origin
+    let originOk = false
     if (origin) {
-      try {
-        if (new URL(String(origin)).host !== host) return false
-      } catch {
-        return false
-      }
+      try { originOk = new URL(String(origin)).host === host } catch { originOk = false }
+      if (!originOk) return false
     }
+    const tokenOk = Boolean(options.webToken) && String(headers['x-chunk-download-token'] || headers['X-Chunk-Download-Token'] || '') === options.webToken
     if (options.webToken) {
-      const got = headers['x-chunk-download-token'] || headers['X-Chunk-Download-Token']
-      if (String(got || '') !== options.webToken) return false
+      if (!tokenOk) return false
+    } else if (method !== 'GET' && method !== 'HEAD' && !originOk) {
+      // POST/写操作必须带同源 Origin（浏览器同源 fetch 会带）；curl 等非浏览器调用请配 webToken
+      return false
     }
     return true
   }
@@ -755,6 +852,10 @@ export function apply(ctx, config = {}) {
   // 浏览器半身轮询用的只读/控制接口
   ctx.inject?.(['webServer'], (inner) => {
     try {
+      try {
+        const origin = typeof inner.webServer.getOrigin === 'function' ? inner.webServer.getOrigin() : ''
+        if (origin) extraTrustedHost = new URL(origin).host
+      } catch {}
       inner.effect(() => inner.webServer.register({
         kind: 'exact',
         path: '/chunk-download/tasks',
@@ -765,8 +866,9 @@ export function apply(ctx, config = {}) {
           }
           try {
             await refresh()
-            const tasks = visibleSnapshotsSorted(30)
-            sendJson(res, 200, { ok: true, tasks, summary: summaryOf(tasks), serverTime: Date.now() })
+            const all = visibleSnapshotsSorted(0)
+            const tasks = all.slice(0, 30)
+            sendJson(res, 200, { ok: true, tasks, summary: summaryOf(all), serverTime: Date.now() })
           } catch (error) {
             sendJson(res, 500, { ok: false, error: error?.message ?? String(error), tasks: [], summary: summaryOf([]) })
           }
@@ -815,6 +917,12 @@ export function apply(ctx, config = {}) {
             const body = await readBody(req, 32 * 1024)
             const file = path.join(options.stateDir, 'ui.log')
             await fsp.mkdir(options.stateDir, { recursive: true })
+            try {
+              const st = await fsp.stat(file)
+              if (st.size > 256 * 1024) {
+                await fsp.rename(file, `${file}.1`).catch(() => {})
+              }
+            } catch {}
             await fsp.appendFile(file, `${new Date().toISOString()} ${body}\n`)
           } catch (error) {
             log('warn', `写 ui.log 失败：${error?.message ?? error}`)
@@ -857,6 +965,9 @@ export function apply(ctx, config = {}) {
     ed2kServers: { type: 'array', items: { type: 'string' }, description: 'ED2K 服务器列表（默认用 server.met + KAD）' },
     maxBandwidth: { type: 'integer', description: 'HLS/DASH 画质上限（bps，0=最高）' },
     httpMode: { type: 'string', enum: ['auto', 'h1', 'h2'], description: 'HTTP 协议：auto（默认自动测速选 H1/H2）/ h1 / h2' },
+    sshHostKey: { type: 'string', description: 'SFTP 主机公钥（authorized_keys 行或 SHA256 指纹；不填则用 known_hosts 校验）' },
+    sshKnownHosts: { type: 'string', description: 'SFTP known_hosts 路径（默认 ~/.ssh/known_hosts）' },
+    sshInsecureIgnoreHostKey: { type: 'boolean', description: '不推荐：显式关闭 SFTP 主机密钥校验（仅测试/受控环境）' },
     export: { type: 'boolean', description: 'true = 完成后自动送进手机 Download/DeepSeekHarness' },
     waitMs: { type: 'integer', description: '>0 时阻塞等待任务结束（毫秒，建议 ≤120000），默认 0 立即返回' },
   }
@@ -940,8 +1051,9 @@ export function apply(ctx, config = {}) {
       }
       const limit = Number(args.limit) > 0 ? Math.min(200, Math.trunc(Number(args.limit))) : 20
       await refresh()
-      const tasks = visibleSnapshotsSorted(limit)
-      const summary = summaryOf(tasks)
+      const all = visibleSnapshotsSorted(0)
+      const tasks = all.slice(0, limit)
+      const summary = summaryOf(all)
       return { ok: true, tasks, summary, text: formatTaskList(tasks, { summary }) }
     },
   })
@@ -1030,10 +1142,14 @@ export function apply(ctx, config = {}) {
     async execute(args = {}) {
       if (rustTool) {
         const argv = ['probe', String(args.url ?? '')]
-        if (args.headers && typeof args.headers === 'object') {
-          for (const [k, v] of Object.entries(args.headers)) argv.push('--header', `${k}: ${v}`)
+        const safeHeaders = validateHeaders(args.headers)
+        if (safeHeaders) {
+          for (const [k, v] of Object.entries(safeHeaders)) argv.push('--header', `${k}: ${v}`)
         }
-        if (typeof args.userAgent === 'string' && args.userAgent) argv.push('--user-agent', args.userAgent)
+        if (typeof args.userAgent === 'string' && args.userAgent) {
+          if (/[\r\n\0]/.test(args.userAgent) || args.userAgent.length > 512) throw new Error('userAgent 不合法（不能含 CR/LF，长度 ≤512）')
+          argv.push('--user-agent', args.userAgent)
+        }
         const r = await runRust(rustTool, argv, 45000)
         const parsed = parseJsonLoose(r.stdout)
         if (parsed) return { ok: r.code === 0 && parsed.implemented !== false, tool: 'rust', result: parsed, text: r.stdout }

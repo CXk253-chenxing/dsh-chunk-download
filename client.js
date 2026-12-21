@@ -204,6 +204,20 @@ window.__ModuleLoader__.load({
       return tasks.find((t) => t.status === 'downloading') || tasks.find((t) => t.status === 'queued') || null
     }
 
+    /** 总进度：所有未结束任务聚合（已下载 / 总大小；总大小未知的任务单独计数）。 */
+    function aggregate(tasks) {
+      const list = (tasks || []).filter((t) => ACTIVE[t.status])
+      let total = 0, done = 0, speed = 0, unknown = 0
+      for (const t of list) {
+        const tot = Number(t.total) || 0
+        const d = Number(t.downloaded) || 0
+        if (tot > 0) { total += tot; done += Math.min(d, tot) } else { unknown += 1; done += d }
+        if (t.status === 'downloading') speed += Number(t.speed) || 0
+      }
+      return { count: list.length, total, done, speed, unknown, ratio: total > 0 ? Math.min(1, done / total) : 0, hasTotal: total > 0 }
+    }
+    function aggregatePct(agg) { return agg.hasTotal ? `${(agg.ratio * 100).toFixed(1)}%` : fmtBytes(agg.done) }
+
     // ---------------------------------------------------------------- 小组件
 
     /** 输入框左侧工具栏：进度条 + 完成/失败通知。 */
@@ -222,22 +236,27 @@ window.__ModuleLoader__.load({
       if (unfinished.length === 0 && notices.length === 0) return null
 
       const task = currentTask(s.data) || unfinished[0] || null
+      const agg = aggregate(tasks)
+      const multi = unfinished.length > 1
       let bar = null
       if (task) {
-        const ratio = ratioOf(task)
-        const running = task.status === 'downloading'
-        const meta = running && task.speed ? fmtSpeed(task.speed) : (STATUS_TEXT[task.status] || task.status)
+        const ratio = multi ? agg.ratio : ratioOf(task)
+        const running = unfinished.some((t) => t.status === 'downloading')
+        const speed = multi ? agg.speed : (task.speed || 0)
+        const meta = running && speed ? fmtSpeed(speed) : (STATUS_TEXT[task.status] || task.status)
+        const name = multi ? `总进度 · ${unfinished.length} 个任务` : (task.filename || task.url)
+        const pct = multi ? aggregatePct(agg) : pctText(task)
         bar = h('button', {
           type: 'button', className: 'cdl-scope cdl-tbar' + (running ? ' cdl-tbar--running' : ''),
-          title: `${task.filename || task.url} · ${pctText(task)}`,
-          'aria-label': `下载任务 ${unfinished.length} 个，${task.filename} ${pctText(task)}，打开面板`,
+          title: multi ? `共 ${unfinished.length} 个任务 · ${pct}${agg.hasTotal ? ` · ${fmtBytes(agg.done)} / ${fmtBytes(agg.total)}` : ''}` : `${task.filename || task.url} · ${pctText(task)}`,
+          'aria-label': multi ? `下载任务 ${unfinished.length} 个，总进度 ${pct}，打开面板` : `下载任务 ${unfinished.length} 个，${task.filename} ${pctText(task)}，打开面板`,
           onClick: () => store.set({ open: true, panelHost: 'toolbar' }),
         },
           h(IconDownload, { size: 14 }),
-          h('span', { className: 'cdl-tbar-name' }, task.filename || task.url),
+          h('span', { className: 'cdl-tbar-name' }, name),
           h('span', { className: 'cdl-tbar-bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(ratio * 100) },
             h('i', { style: { width: `${ratio * 100}%`, background: accentOf(task.status) } })),
-          h('span', { className: 'cdl-tbar-pct' }, pctText(task)),
+          h('span', { className: 'cdl-tbar-pct' }, pct),
           h('span', { className: 'cdl-tbar-speed' }, meta))
       }
 
@@ -263,16 +282,21 @@ window.__ModuleLoader__.load({
       const unfinished = tasks.filter((t) => ACTIVE[t.status])
       if (unfinished.length === 0) return null
       const task = currentTask(s.data) || unfinished[0]
-      const extra = unfinished.length > 1 ? ` +${unfinished.length - 1}` : ''
+      const agg = aggregate(tasks)
+      const multi = unfinished.length > 1
+      const ratio = multi ? agg.ratio : ratioOf(task)
+      const pct = multi ? aggregatePct(agg) : pctText(task)
+      const speed = multi ? agg.speed : (task.speed || 0)
+      const extra = multi ? ` +${unfinished.length - 1}` : ''
       const chip = h('button', {
         type: 'button', className: 'cdl-scope cdl-chip',
-        title: `${task.filename} · ${STATUS_TEXT[task.status] || task.status}${extra}`,
-        'aria-label': `下载任务 ${unfinished.length} 个，${task.filename} ${pctText(task)}`,
+        title: multi ? `共 ${unfinished.length} 个任务 · 总进度 ${pct}` : `${task.filename} · ${STATUS_TEXT[task.status] || task.status}${extra}`,
+        'aria-label': multi ? `下载任务 ${unfinished.length} 个，总进度 ${pct}` : `下载任务 ${unfinished.length} 个，${task.filename} ${pctText(task)}`,
         onClick: () => openPanel('header'),
       },
-        h(Ring, { ratio: ratioOf(task), accent: accentOf(task.status) }),
-        h('span', { className: 'cdl-chip-pct' }, unfinished.length > 1 ? `${unfinished.length} 个` : pctText(task)),
-        unfinished.length === 1 && task.status === 'downloading' ? h('span', { className: 'cdl-chip-speed' }, fmtSpeed(task.speed)) : null)
+        h(Ring, { ratio, accent: accentOf(task.status) }),
+        h('span', { className: 'cdl-chip-pct' }, multi ? `${unfinished.length} 个 · ${pct}` : pctText(task)),
+        speed > 0 && (multi || task.status === 'downloading') ? h('span', { className: 'cdl-chip-speed' }, fmtSpeed(speed)) : null)
       const ownsPanel = s.open && s.panelHost === 'header'
       return h(React.Fragment, null, chip, ownsPanel ? portalPanel() : null)
     }
@@ -286,15 +310,19 @@ window.__ModuleLoader__.load({
       const task = currentTask(s.data) || unfinished[0] || null
       if (tasks.length === 0) return null
       const label = unfinished.length > 0 ? `下载 · ${unfinished.length} 个任务` : '下载'
+      const agg = aggregate(tasks)
+      const multi = unfinished.length > 1
+      const ratio = task ? (multi ? agg.ratio : ratioOf(task)) : 0
+      const pct = task ? (multi ? aggregatePct(agg) : pctText(task)) : ''
       const row = h('button', {
         type: 'button', className: 'cdl-scope cdl-row', 'aria-label': '打开下载面板', onClick: () => openPanel('sidebar'),
       },
         h(IconDownload, { size: 14 }),
         h('span', { className: 'cdl-row-label' }, label),
         unfinished.length > 0 && task
-          ? h('span', { className: 'cdl-bar', style: { maxWidth: 56 } }, h('i', { style: { width: `${ratioOf(task) * 100}%`, background: accentOf(task.status) } }))
+          ? h('span', { className: 'cdl-bar', style: { maxWidth: 56 } }, h('i', { style: { width: `${ratio * 100}%`, background: accentOf(task.status) } }))
           : null,
-        h('span', { className: 'cdl-row-meta' }, task ? pctText(task) : ''))
+        h('span', { className: 'cdl-row-meta' }, pct))
       const ownsPanel = s.open && s.panelHost === 'sidebar'
       return h(React.Fragment, null, row, ownsPanel ? portalPanel() : null)
     }
@@ -351,6 +379,18 @@ window.__ModuleLoader__.load({
       }, [])
       const sorted = tasks.sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9))
       const running = tasks.filter((t) => t.status === 'downloading' || t.status === 'queued').length
+      const agg = aggregate(tasks)
+      const summaryRow = agg.count > 0
+        ? h('div', { className: 'cdl-summary' },
+            h('span', { className: 'cdl-summary-label' }, agg.count > 1 ? `总进度 · ${agg.count} 个任务` : '总进度'),
+            h('span', { className: 'cdl-summary-bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(agg.ratio * 100) },
+              h('i', { style: { width: `${agg.ratio * 100}%` } })),
+            h('span', { className: 'cdl-summary-pct' }, aggregatePct(agg)),
+            h('span', { className: 'cdl-summary-meta' },
+              agg.hasTotal ? `${fmtBytes(agg.done)} / ${fmtBytes(agg.total)}` : fmtBytes(agg.done),
+              agg.speed > 0 ? ` · ${fmtSpeed(agg.speed)}` : '',
+              agg.unknown > 0 ? ` · ${agg.unknown} 个大小未知` : ''))
+        : null
       return h('div', { className: 'cdl-scope' },
         h('div', { className: 'cdl-mask', onClick: () => store.set({ open: false }) }),
         h('div', { className: 'cdl-panel', role: 'dialog', 'aria-label': '下载任务' },
@@ -364,6 +404,7 @@ window.__ModuleLoader__.load({
                 : h('button', { type: 'button', className: 'cdl-textbtn', onClick: () => control('resumeAll') }, '全部恢复'),
               h('button', { type: 'button', className: 'cdl-textbtn', onClick: () => control('clear') }, '清理已完成'),
               h('button', { type: 'button', className: 'cdl-iconbtn', title: '关闭', 'aria-label': '关闭', onClick: () => store.set({ open: false }) }, h(IconClose, { size: 14 })))),
+          summaryRow,
           h('div', { className: 'cdl-list' },
             sorted.length === 0
               ? h('div', { className: 'cdl-empty' }, h('span', { className: 'cdl-empty-icon' }, h(IconCheck, { size: 22 })), '暂无下载任务')
@@ -425,6 +466,12 @@ window.__ModuleLoader__.load({
 .cdl-iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; flex: none; }
 .cdl-iconbtn:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
 .cdl-list { overflow: auto; padding: 4px 0; }
+.cdl-summary { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); font-size: 12px; color: var(--dsw-alias-label-secondary); flex-wrap: wrap; }
+.cdl-summary-label { color: var(--dsw-alias-label-primary); font-weight: 600; }
+.cdl-summary-bar { position: relative; flex: 1; min-width: 80px; height: 6px; border-radius: 999px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
+.cdl-summary-bar > i { display: block; height: 100%; border-radius: 999px; background: var(--dsw-alias-brand-primary); transition: width 300ms ease; }
+.cdl-summary-pct { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.cdl-summary-meta { font-variant-numeric: tabular-nums; }
 .cdl-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 0; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .cdl-empty-icon { color: var(--dsw-alias-label-secondary); opacity: .6; }
 .cdl-item { padding: 10px 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); }

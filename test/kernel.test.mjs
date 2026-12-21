@@ -4,11 +4,17 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { ensureKernelBinary, kernelAssetName, kernelCachePath, platformKey, DEFAULT_KERNEL_VERSION } from '../lib/kernel.js'
+import { ensureKernelBinary, kernelAssetName, kernelCachePath, platformKey, DEFAULT_KERNEL_VERSION, parseKernelVersion, isKernelVersionCompatible } from '../lib/kernel.js'
 import { makePayload, makeTempDir, startFileServer } from './helpers.mjs'
 
+/** 生成一个 >1MB 的可执行假内核（打印指定版本），用于下载/缓存/版本校验测试。 */
+function fakeKernelScript(version) {
+  const head = `#!/bin/sh\necho "dsh-dl ${version}"\n`
+  return Buffer.concat([Buffer.from(head), Buffer.alloc(1024 * 1024 + 64, 0x23)])
+}
+
 test('ensureKernelBinary：本地没有 → 从 Release 下载 → 缓存复用', async () => {
-  const payload = makePayload(1024 * 1024 + 128) // 源码里小于 1MB 的响应会被当成错误页
+  const payload = fakeKernelScript('0.6.0') // >1MB 且是可执行脚本（能响应 version）
   const server = await startFileServer({ payload })
   const root = await makeTempDir()
   const stateDir = path.join(root, 'state')
@@ -97,9 +103,10 @@ test('platformKey：x86（ia32）平台键为 linux-x86 / win32-x86（不再误�
 test('ensureKernelBinary：默认按 kernelVersion pin 下载（releases/download/<ver>/<asset>）', async () => {
   const root = await makeTempDir()
   const stateDir = path.join(root, 'state')
-  const buf = Buffer.alloc(1024 * 1024 + 32, 7)
+  const buf = fakeKernelScript('9.9.9')
   let seen = ''
   const fetchImpl = async (url) => {
+    if (String(url).includes('SHA256SUMS')) return { ok: false, status: 404 }
     seen = String(url)
     return { ok: true, status: 200, arrayBuffer: async () => buf }
   }
@@ -113,6 +120,55 @@ test('ensureKernelBinary：默认按 kernelVersion pin 下载（releases/downloa
     // kernelVersion='' → 跟 latest
     await ensureKernelBinary({ config: { kernelVersion: '' }, stateDir: path.join(root, 'state2'), fetchImpl, localResolver: () => '' })
     assert.ok(seen.includes('/releases/latest/download/'), `空版本应走 latest：${seen}`)
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('内核版本兼容：同主版本（0.x 同次版本）即兼容，不要求逐位相等', () => {
+  assert.deepEqual(parseKernelVersion('dsh-dl 0.6.0'), [0, 6, 0])
+  assert.deepEqual(parseKernelVersion('v1.2.3'), [1, 2, 3])
+  assert.equal(parseKernelVersion('abc'), null)
+  assert.equal(isKernelVersionCompatible('0.6.0', 'v0.6.0'), true)
+  assert.equal(isKernelVersionCompatible('0.6.9', 'v0.6.0'), true)
+  assert.equal(isKernelVersionCompatible('0.6.0', 'v0.6.3'), false, '低于期望的 patch 不接受')
+  assert.equal(isKernelVersionCompatible('0.5.9', 'v0.6.0'), false)
+  assert.equal(isKernelVersionCompatible('0.7.0', 'v0.6.0'), false)
+  assert.equal(isKernelVersionCompatible('1.0.0', 'v0.6.0'), false)
+  assert.equal(isKernelVersionCompatible('1.9.9', 'v1.2.0'), true)
+  assert.equal(isKernelVersionCompatible('1.2.0', 'v1.9.9'), false)
+  assert.equal(isKernelVersionCompatible('1.2.0', 'v2.0.0'), false)
+  assert.equal(isKernelVersionCompatible('', 'v0.6.0'), false)
+})
+
+test('ensureKernelBinary：找到兼容内核就复用（同系列非破坏性更新），不兼容则跳过重新获取', async () => {
+  const root = await makeTempDir()
+  const mk = async (name, version) => {
+    const p = path.join(root, name)
+    await fsp.writeFile(p, `#!/bin/sh\necho "dsh-dl ${version}"\n`, { mode: 0o755 })
+    await fsp.chmod(p, 0o755)
+    return p
+  }
+  try {
+    // 期望 0.6.0，实际 0.6.7 → 兼容，直接复用
+    const compat = await mk('dsh-dl-compat', '0.6.7')
+    const r1 = await ensureKernelBinary({ config: { kernelVersion: 'v0.6.0' }, stateDir: path.join(root, 's1'), localResolver: () => compat })
+    assert.equal(r1.binary, compat)
+    assert.equal(r1.source, 'local')
+    assert.equal(r1.version, '0.6.7')
+
+    // 期望 0.6.0，实际 0.5.9 → 不兼容，跳过本地去下载（用自定义 base 模拟下载）
+    const incompat = await mk('dsh-dl-old', '0.5.9')
+    const buf = Buffer.alloc(1024 * 1024 + 16, 3)
+    let seen = ''
+    const r2 = await ensureKernelBinary({
+      config: { kernelVersion: 'v0.6.0', kernelDownloadBase: 'https://example.invalid/releases' },
+      stateDir: path.join(root, 's2'),
+      localResolver: () => incompat,
+      fetchImpl: async (url) => { seen = String(url); return { ok: true, status: 200, arrayBuffer: async () => buf } },
+    })
+    assert.equal(r2.source, 'download')
+    assert.ok(seen.includes('/dsh-dl-'), `应尝试下载：${seen}`)
   } finally {
     await fsp.rm(root, { recursive: true, force: true })
   }

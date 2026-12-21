@@ -28,7 +28,8 @@
 - **Proxy**: manual `proxy`; `autoProxy` routes overseas hosts via proxy, domestic direct
 - **Notify / export**: phone notification on completion/failure; `export` drops the file into phone `Download/DeepSeekHarness`
 - **UI**: toolbar progress bar + completion toast, session header chip, sidebar entry, task panel
-  (pause / resume / retry / cancel / export / clear finished / global rate limit)
+  (pause / resume / retry / cancel / export / clear finished / global rate limit); with multiple tasks it shows
+  **aggregate progress** (total downloaded / total size + total speed + ETA); `chunk_download_status` prints an overall line too
 - **Agent tools**: `chunk_download`, `chunk_download_status`, `chunk_download_control`, `chunk_download_wait`,
   `chunk_download_probe` (Rust), `chunk_download_verify` (Rust)
 - **Auto-provisioned Go kernel**: a `bin/<os>-<arch>/dsh-dl` is bundled (linux-arm64 in this repo); on other
