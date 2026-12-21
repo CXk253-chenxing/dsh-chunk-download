@@ -21,7 +21,7 @@
 - **安全加固（子代理审查后补）**：
   - 目录/校验路径用 realpath 判定（符号链接指向白名单外一律拒绝）；`export`/`remove` 同样校验；`remove` 拒绝删除白名单外文件
   - 文件名校验补充 Windows 规则（非法字符 `<>:"|?*`、控制字符、尾随点/空格、保留设备名 CON/PRN/AUX/NUL/COM1-9/LPT1-9、长度 255）
-  - web 同源校验修正：回环判断用精确 IPv4 `127.0.0.0/8` / `::1`（不再接受 `127.0.0.1.evil.com`）；POST 必须带同源 `Origin`（或配 `webToken`）
+  - web 同源校验修正：回环判断用精确 IPv4 `127.0.0.0/8` / `::1`（不再接受 `127.0.0.1.evil.com`）；带 `Origin` 时必须同源（后续按「功能优先」放宽：POST 可省略 Origin）
   - `probe` 的 headers/UA 走同一套校验；`ui-log` 32KB 上限 + 256KB 轮转
   - 本地 `.torrent`/`.meta4` 源路径限制在 `allowedLocalRoots`（默认同 `allowedDirRoots`）
   - 内核版本兼容：同系列且**不低于**期望版本（旧 patch 拒绝）；读不到版本视为不可用；下载后校验 `SHA256SUMS`（Release 提供时）
@@ -32,7 +32,9 @@
 - **功能优先的默认值**：`allowedDirRoots` 默认允许常见目录（下载目录 / 用户目录 / 临时目录 / 手机存储；`/etc` 等仍拒绝）；SFTP 未显式配置 `sshHostKey`/`sshKnownHosts` 时默认兼容旧行为（不校验主机密钥）；web POST 不再强制 Origin（有 Origin 时仍校验同源）；`/control` 等仍可配 `webToken`
 - **Magnet 修复**：手动 `btPeers` 在等待 metadata 之前加入（之前 magnet 没 peer 永远拿不到 metadata）；aria2 RPC 也支持 `bt-peers` 选项
 - **全协议 e2e**：内核新增 `TestE2EAllProtocolsBothProtocols`（HTTP / Metalink / HLS / DASH / FTP / SFTP / BT / Magnet 分别走 NDJSON serve 与 aria2 RPC，16/16 通过）；ED2K 真实网络测试见 `TestE2EED2K`（需设 `DSH_E2E_ED2K_LINK`）
-- 测试：插件 18 个用例（新增版本兼容 2 个）；内核 42 + 4（aria2）个用例。
+- **取消/重试修复（全量测试发现）**：插件 `cancel` 默认会删 `.part`，但内核 `retry` 仍沿用旧分片进度，导致重试后文件前段为全零/损坏。
+  现在内核在恢复前检查 `.part` 是否存在且未被截断，缺失/截断就整体重下；插件 `cancel` 的 `deleteFile=false` 也会保留 `.part`（此前无条件删除）。
+- 测试：插件 19 个用例（18 通过 / 1 跳过；新增取消/重试回归 1 个）；内核 43 + 4（aria2）个用例（新增取消删 `.part` 后重试回归 1 个）。
 
 ## [0.5.6] - 2026-12-21
 

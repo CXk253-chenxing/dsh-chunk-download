@@ -681,9 +681,9 @@ export function apply(ctx, config = {}) {
     try { name = validateFilename(name) } catch { return }
     if (!name || name === '.' || name === '..') return
     const dir = t.dir || options.dir
-    const targets = [path.join(dir, name + '.part')]
+    const targets = []
     if (deleteFile) {
-      targets.push(path.join(dir, name))
+      targets.push(path.join(dir, name + '.part'), path.join(dir, name))
       for (const f of Array.isArray(t.files) ? t.files : []) targets.push(f)
     }
     const dirReal = realResolve(dir)
@@ -726,7 +726,7 @@ export function apply(ctx, config = {}) {
         const res = await k.request({ op: 'cancel', id }, 15000)
         if (res.ev !== 'ok') throw new Error(res.message || '取消失败')
         const t = await waitStatus(id, (x) => TERMINAL.has(x.status), 8000)
-        await removeFiles(id, false)
+        await removeFiles(id, deleteFile)
         return { ok: true, task: snapshot(t) }
       }
       case 'remove': {

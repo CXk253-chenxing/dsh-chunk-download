@@ -295,6 +295,44 @@ test('端到端：control 暂停 → 状态 paused → resume 续传完成', asy
   }
 })
 
+test('取消/重试：deleteFile=false 保留 .part；默认删除 .part 后重试仍完整（回归）', async () => {
+  const payload = makePayload(2 * 1024 * 1024)
+  const server = await startFileServer({ payload, chunkDelayMs: 5 })
+  const root = await makeTempDir()
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), connections: 4, notifyOnComplete: false })
+  const download = tools.get('chunk_download')
+  const control = tools.get('chunk_download_control')
+  const wait = tools.get('chunk_download_wait')
+  const opts = { connections: 4, minSegmentSize: 256 * 1024, speedLimit: 512 * 1024 }
+  try {
+    // 1) cancel 且 deleteFile=false：.part 保留，retry 续传后内容完整
+    const first = await download.execute({ url: server.url, filename: 'cancel-keep.bin', ...opts })
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    const canceledKeep = await control.execute({ id: first.task.id, action: 'cancel', deleteFile: false })
+    assert.equal(canceledKeep.task.status, 'canceled')
+    await fsp.access(path.join(root, 'out', 'cancel-keep.bin.part'))
+    await control.execute({ id: first.task.id, action: 'retry' })
+    const doneKeep = await wait.execute({ id: first.task.id, timeoutMs: 60000 })
+    assert.equal(doneKeep.task.status, 'completed')
+    assert.equal(sha256(await fsp.readFile(path.join(root, 'out', 'cancel-keep.bin'))), sha256(payload))
+
+    // 2) cancel 默认删 .part：retry 必须整体重下，不能沿用旧分片进度写出损坏文件
+    const second = await download.execute({ url: server.url, filename: 'cancel-drop.bin', ...opts })
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    const canceledDrop = await control.execute({ id: second.task.id, action: 'cancel' })
+    assert.equal(canceledDrop.task.status, 'canceled')
+    await assert.rejects(fsp.access(path.join(root, 'out', 'cancel-drop.bin.part')))
+    await control.execute({ id: second.task.id, action: 'retry' })
+    const doneDrop = await wait.execute({ id: second.task.id, timeoutMs: 60000 })
+    assert.equal(doneDrop.task.status, 'completed')
+    assert.equal(sha256(await fsp.readFile(path.join(root, 'out', 'cancel-drop.bin'))), sha256(payload))
+  } finally {
+    await dispose()
+    await server.close()
+  }
+})
+
 test('Rust 工具：chunk_download_probe 与 chunk_download_verify', async () => {
   const payload = makePayload(128 * 1024)
   const server = await startFileServer({ payload })
