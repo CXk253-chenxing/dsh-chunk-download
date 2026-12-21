@@ -77,14 +77,17 @@ test('UI 渲染：标题栏胶囊 / 侧边栏行 / 面板', { skip: React === nu
   assert.ok(bar.includes('cdl-tbar--running'), '下载中应有动画态')
 
   // 完成提示：状态从 downloading 变成 completed 时出现「下载完成」toast
+  // （toast 由常驻的标题栏组件托管，不依赖对话栏槽位是否被占用）
   const completed = {
     id: 'dl_test_1', url: 'https://example.com/a.bin', filename: 'a.bin', status: 'completed',
     total: 1000, downloaded: 1000, speed: 0, etaSeconds: null, completedChunks: 1, chunks: 1,
   }
   exportsObj.__internal.store.set({ data: { tasks: [completed], summary: {}, queueOrder: [], globalSpeed: 0 }, notices: [{ id: completed.id, filename: 'a.bin', kind: 'completed', at: Date.now() }] })
-  const done = render('conversation.input.left')
-  assert.ok(done.includes('下载完成'), '完成时应在工具栏/提示中显示「下载完成」')
+  const done = render('conversation.session.header.utilities')
+  assert.ok(done.includes('下载完成'), '完成时应在标题栏宿主组件中显示「下载完成」')
   assert.ok(done.includes('cdl-toast--completed'), '完成提示应带成功样式')
+  const toolbarNoToast = render('conversation.input.left')
+  assert.ok(!toolbarNoToast.includes('cdl-toast'), '完成提示不应只在工具栏里出现（槽位被占用时会丢失）')
   exportsObj.__internal.store.set({ data: baseData, notices: [] })
 
   const row = render('sidebar.footer.action')

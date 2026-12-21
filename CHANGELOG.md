@@ -32,9 +32,12 @@
 - **功能优先的默认值**：`allowedDirRoots` 默认允许常见目录（下载目录 / 用户目录 / 临时目录 / 手机存储；`/etc` 等仍拒绝）；SFTP 未显式配置 `sshHostKey`/`sshKnownHosts` 时默认兼容旧行为（不校验主机密钥）；web POST 不再强制 Origin（有 Origin 时仍校验同源）；`/control` 等仍可配 `webToken`
 - **Magnet 修复**：手动 `btPeers` 在等待 metadata 之前加入（之前 magnet 没 peer 永远拿不到 metadata）；aria2 RPC 也支持 `bt-peers` 选项
 - **全协议 e2e**：内核新增 `TestE2EAllProtocolsBothProtocols`（HTTP / Metalink / HLS / DASH / FTP / SFTP / BT / Magnet 分别走 NDJSON serve 与 aria2 RPC，16/16 通过）；ED2K 真实网络测试见 `TestE2EED2K`（需设 `DSH_E2E_ED2K_LINK`）
+- **完成提示恢复（像旧版一样）**：完成/失败 toast 改由常驻的标题栏胶囊组件托管（portal 到 body，8 秒自动收起），
+  不再依赖对话栏槽位是否被占用；调用工具/新增任务时不弹，**下载完成或失败时才弹**「下载完成/失败 · 文件名」。
+  首次加载不补弹历史完成任务；工具调用期间就下完的新任务也会补一条完成提示；重试后再次完成会再次提示。
 - **取消/重试修复（全量测试发现）**：插件 `cancel` 默认会删 `.part`，但内核 `retry` 仍沿用旧分片进度，导致重试后文件前段为全零/损坏。
   现在内核在恢复前检查 `.part` 是否存在且未被截断，缺失/截断就整体重下；插件 `cancel` 的 `deleteFile=false` 也会保留 `.part`（此前无条件删除）。
-- 测试：插件 19 个用例（18 通过 / 1 跳过；新增取消/重试回归 1 个）；内核 43 + 4（aria2）个用例（新增取消删 `.part` 后重试回归 1 个）。
+- 测试：插件 22 个用例（21 通过 / 1 跳过；新增取消/重试回归 1 个、完成提示逻辑/标题栏托管/槽位占用 3 个）；内核 43 + 4（aria2）个用例（新增取消删 `.part` 后重试回归 1 个）。
 
 ## [0.5.6] - 2026-12-21
 

@@ -3,9 +3,10 @@
  * dsh-chunk-download —— 浏览器半身（0.5.0 重写）。
  *
  * 只做三件事：
- *  1) 输入框左侧工具栏：正在下时显示「文件名 + 动态进度条 + 百分比 + 速度」；
- *     刚下完/失败时短暂显示通知（通知栏），8 秒后自动收起。
- *  2) 会话标题栏：进度胶囊（圆环 + 百分比 + 当前速度）。
+ *  1) 输入框左侧工具栏：正在下时显示百分比 + 动态进度条（槽位被占用时不强行注册）。
+ *  2) 会话标题栏：进度胶囊（圆环 + 百分比 + 当前速度）；同时托管完成/失败 toast
+ *     （刚下完/失败时短暂显示，8 秒后自动收起，不依赖工具栏槽位）。
+ *     调用工具/新增任务时不弹，只在完成或失败时弹。
  *  3) 侧边栏「下载」入口 + 浮动面板：任务列表、暂停/继续/取消/导出/清理已完成。
  *
  * 数据来自宿主同源接口：GET /chunk-download/tasks、POST /chunk-download/control。
@@ -101,6 +102,35 @@ window.__ModuleLoader__.load({
     let pollTimer = null
     let pollRefs = 0
     let inFlight = false
+    let baselineReady = false
+    const notifiedTerminal = new Set()
+
+    /**
+     * 比较两次任务列表，找出需要弹提示的“刚完成/刚失败”任务：
+     *  - 首次加载：已有任务只记基线，不补弹历史完成提示；
+     *  - 之后：新任务若在两次轮询之间就完成（例如工具调用直接下完），也补一条完成提示；
+     *  - 重试/恢复（状态回到非终态）会清除已通知标记，再次完成会再次提示。
+     */
+    function collectNotices(prevTasks, nextTasks, notices, { baseline = false, notified = notifiedTerminal } = {}) {
+      const prevById = new Map((prevTasks || []).map((t) => [t.id, t]))
+      const out = [...(notices || [])]
+      for (const t of (nextTasks || [])) {
+        if (!t || !t.id) continue
+        if (t.status !== 'completed' && t.status !== 'failed') { notified.delete(t.id); continue }
+        const before = prevById.get(t.id)
+        if (!before) {
+          if (!baseline) { notified.add(t.id); continue }
+          if (notified.has(t.id)) continue
+        } else if (before.status === t.status) {
+          notified.add(t.id)
+          continue
+        }
+        if (notified.has(t.id)) continue
+        notified.add(t.id)
+        out.push({ id: t.id, filename: t.filename || t.url, kind: t.status, at: Date.now() })
+      }
+      return out.slice(-5)
+    }
     function activeCount(data) {
       const s = data && data.summary
       return s ? (s.downloading || 0) + (s.queued || 0) : 0
@@ -113,16 +143,9 @@ window.__ModuleLoader__.load({
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const next = await res.json()
         const prev = store.get().data
-        const prevById = new Map(((prev && prev.tasks) || []).map((t) => [t.id, t]))
-        const notices = [...(store.get().notices || [])]
-        for (const t of (next.tasks || [])) {
-          const before = prevById.get(t.id)
-          if (!before) continue
-          const name = t.filename || t.url
-          if (before.status !== 'completed' && t.status === 'completed') notices.push({ id: t.id, filename: name, kind: 'completed', at: Date.now() })
-          else if (before.status !== 'failed' && t.status === 'failed') notices.push({ id: t.id, filename: name, kind: 'failed', at: Date.now() })
-        }
-        store.set({ data: next, error: null, notices: notices.slice(-5) })
+        const notices = collectNotices((prev && prev.tasks) || [], next.tasks || [], store.get().notices || [], { baseline: baselineReady })
+        baselineReady = true
+        store.set({ data: next, error: null, notices })
       } catch (error) {
         store.set({ error: error && error.message ? error.message : String(error) })
       } finally {
@@ -220,20 +243,26 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- 小组件
 
-    /** 输入框左侧工具栏：进度条 + 完成/失败通知。 */
+    /** 完成/失败提示 toast（portal 到 body；旧版在工具栏里，现由常驻的标题栏胶囊组件托管，不依赖工具栏槽位是否被占用）。 */
+    function noticeToast(s) {
+      const notices = (s.notices || []).filter((n) => Date.now() - n.at < 8000)
+      if (notices.length === 0) return null
+      const latest = notices[notices.length - 1]
+      const done = latest.kind === 'completed'
+      return portalToBody(h('div', {
+        className: 'cdl-scope cdl-toast cdl-toast--' + latest.kind, role: 'status', 'aria-live': 'polite',
+      },
+        h(done ? IconCheck : IconClose, { size: 14 }),
+        h('span', null, `${done ? '下载完成' : '下载失败'}${latest.filename ? ' · ' + latest.filename : ''}`)))
+    }
+
+    /** 输入框左侧工具栏：进度条（完成/失败提示由 HeaderChip 托管）。 */
     function ToolbarBar() {
       usePolling()
       const s = useStore()
       const tasks = (s.data && Array.isArray(s.data.tasks)) ? s.data.tasks : []
       const unfinished = tasks.filter((t) => ACTIVE[t.status])
-      const notices = (s.notices || []).filter((n) => Date.now() - n.at < 8000)
-      const [, bump] = React.useReducer((x) => x + 1, 0)
-      React.useEffect(() => {
-        if (notices.length === 0) return undefined
-        const timer = setInterval(bump, 1000)
-        return () => clearInterval(timer)
-      }, [notices.length])
-      if (unfinished.length === 0 && notices.length === 0) return null
+      if (unfinished.length === 0) return null
 
       const task = currentTask(s.data) || unfinished[0] || null
       const agg = aggregate(tasks)
@@ -255,18 +284,8 @@ window.__ModuleLoader__.load({
           h('span', { className: 'cdl-tbar-pct' }, pct))
       }
 
-      const latest = notices[notices.length - 1]
-      let toast = null
-      if (latest) {
-        const done = latest.kind === 'completed'
-        toast = portalToBody(h('div', {
-          className: 'cdl-scope cdl-toast cdl-toast--' + latest.kind, role: 'status', 'aria-live': 'polite',
-        },
-          h(done ? IconCheck : IconClose, { size: 14 }),
-          h('span', null, `${done ? '下载完成' : '下载失败'}${latest.filename ? ' · ' + latest.filename : ''}`)))
-      }
       const ownsPanel = s.open && s.panelHost === 'toolbar'
-      return h(React.Fragment, null, bar, toast, ownsPanel ? portalPanel() : null)
+      return h(React.Fragment, null, bar, ownsPanel ? portalPanel() : null)
     }
 
     /** 会话标题栏胶囊：下载中的任务进度环。 */
@@ -275,7 +294,15 @@ window.__ModuleLoader__.load({
       const s = useStore()
       const tasks = (s.data && Array.isArray(s.data.tasks)) ? s.data.tasks : []
       const unfinished = tasks.filter((t) => ACTIVE[t.status])
-      if (unfinished.length === 0) return null
+      const notices = (s.notices || []).filter((n) => Date.now() - n.at < 8000)
+      const [, bump] = React.useReducer((x) => x + 1, 0)
+      React.useEffect(() => {
+        if (notices.length === 0) return undefined
+        const timer = setInterval(bump, 1000)
+        return () => clearInterval(timer)
+      }, [notices.length])
+      const toast = noticeToast(s)
+      if (unfinished.length === 0) return toast
       const task = currentTask(s.data) || unfinished[0]
       const agg = aggregate(tasks)
       const multi = unfinished.length > 1
@@ -293,7 +320,7 @@ window.__ModuleLoader__.load({
         h('span', { className: 'cdl-chip-pct' }, multi ? `${unfinished.length} 个 · ${pct}` : pctText(task)),
         speed > 0 && (multi || task.status === 'downloading') ? h('span', { className: 'cdl-chip-speed' }, fmtSpeed(speed)) : null)
       const ownsPanel = s.open && s.panelHost === 'header'
-      return h(React.Fragment, null, chip, ownsPanel ? portalPanel() : null)
+      return h(React.Fragment, null, chip, toast, ownsPanel ? portalPanel() : null)
     }
 
     /** 桌面侧边栏底部：一行摘要 + 迷你进度条（始终显示，打开面板的固定入口）。 */
@@ -527,7 +554,7 @@ window.__ModuleLoader__.load({
 
     exports.inject = ['slots']
     exports.apply = apply
-    exports.__internal = { fmtBytes, fmtSpeed, fmtEta, ratioOf, pctText, store }
+    exports.__internal = { fmtBytes, fmtSpeed, fmtEta, ratioOf, pctText, store, collectNotices }
     return module.exports
   },
 })

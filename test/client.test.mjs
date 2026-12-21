@@ -76,6 +76,82 @@ test('客户端半身：加载格式 + 三个槽位注册', async () => {
   }
 })
 
+test('客户端半身：完成提示逻辑（首次不补弹历史、之后完成/失败才弹、不重复）', async () => {
+  const mod = await loadClientModule()
+  const exportsObj = mod.factory(() => fakeReact())
+  const { collectNotices } = exportsObj.__internal
+  assert.equal(typeof collectNotices, 'function')
+
+  // 首次加载：已有完成任务只记基线，不弹历史完成提示
+  const notified = new Set()
+  let notices = collectNotices([], [{ id: 'old', status: 'completed', filename: 'old.bin' }], [], { baseline: false, notified })
+  assert.equal(notices.length, 0, '首次加载不应弹出历史完成提示')
+
+  // 之后：工具调用期间就完成（两次轮询之间）的新任务，补一条完成提示
+  notices = collectNotices([], [{ id: 'new', status: 'completed', filename: 'new.bin' }], notices, { baseline: true, notified })
+  assert.equal(notices.length, 1)
+  assert.equal(notices[0].kind, 'completed')
+  assert.equal(notices[0].filename, 'new.bin')
+
+  // 同一任务再次轮询：不重复弹
+  notices = collectNotices([{ id: 'new', status: 'completed' }], [{ id: 'new', status: 'completed' }], notices, { baseline: true, notified })
+  assert.equal(notices.length, 1, '同一完成事件不应重复提示')
+
+  // 重试后再次完成：再次弹
+  collectNotices([{ id: 'new', status: 'completed' }], [{ id: 'new', status: 'downloading' }], notices, { baseline: true, notified })
+  notices = collectNotices([{ id: 'new', status: 'downloading' }], [{ id: 'new', status: 'completed' }], notices, { baseline: true, notified })
+  assert.equal(notices.length, 2, '重试后再次完成应再次提示')
+
+  // 失败也提示
+  notices = collectNotices([{ id: 'bad', status: 'downloading' }], [{ id: 'bad', status: 'failed', filename: 'bad.bin' }], notices, { baseline: true, notified })
+  assert.equal(notices[notices.length - 1].kind, 'failed')
+  assert.equal(notices[notices.length - 1].filename, 'bad.bin')
+})
+
+test('客户端半身：完成提示由标题栏托管，不依赖对话栏槽位', async () => {
+  const mod = await loadClientModule()
+  const exportsObj = mod.factory(() => fakeReact())
+  const registrations = []
+  const slots = {
+    inject: (_name, callback) => callback(),
+    entries: (name) => name === 'conversation.input.left' ? [{ options: { id: 'other-plugin' } }] : [],
+    register: (options, component) => { registrations.push({ options, component }); return () => {} },
+  }
+  exportsObj.apply({ get: (key) => (key === 'slots' ? slots : undefined) })
+  assert.ok(!registrations.some((r) => r.options.name === 'conversation.input.left'), '对话栏被占用时不注册')
+  const header = registrations.find((r) => r.options.name === 'conversation.session.header.utilities')
+  assert.ok(header, '标题栏组件应始终注册')
+
+  exportsObj.__internal.store.set({
+    data: { tasks: [{ id: 'done1', status: 'completed', filename: 'done.bin', total: 1000, downloaded: 1000 }], summary: {} },
+    notices: [{ id: 'done1', filename: 'done.bin', kind: 'completed', at: Date.now() }],
+  })
+  const element = header.component()
+  const tree = element.type(element.props)
+  const json = JSON.stringify(tree)
+  assert.match(json, /cdl-toast--completed/, '标题栏应渲染完成 toast')
+  assert.match(json, /下载完成/, '完成 toast 应显示「下载完成」')
+  assert.match(json, /done\.bin/, '完成 toast 应带文件名')
+  exportsObj.__internal.store.set({ data: null, notices: [] })
+})
+
+test('客户端半身：对话栏槽位被占用时不强行注册，标题栏/侧边栏仍注册', async () => {
+  const mod = await loadClientModule()
+  const exportsObj = mod.factory(() => fakeReact())
+  const registrations = []
+  const slots = {
+    inject: (_name, callback) => callback(),
+    entries: (name) => name === 'conversation.input.left' ? [{ options: { id: 'other-plugin' } }] : [],
+    register: (options, component) => { registrations.push({ options, component }); return () => {} },
+  }
+  exportsObj.apply({ get: (key) => (key === 'slots' ? slots : undefined) })
+  assert.deepEqual(
+    registrations.map((r) => r.options.name),
+    ['sidebar.footer.action', 'conversation.session.header.utilities'],
+    '对话栏被占用时只注册侧边栏和标题栏',
+  )
+})
+
 test('客户端半身：格式化函数与主题令牌', async () => {
   const mod = await loadClientModule()
   const exportsObj = mod.factory(() => fakeReact())
