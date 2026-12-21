@@ -37,6 +37,8 @@
   [dsh-dl-kernel Releases](https://github.com/CXk253-chenxing/dsh-dl-kernel/releases) 下载当前平台二进制并缓存到
   `~/.dsh/chunk-download/bin/<platform>/`；也可用配置 `kernel` / 环境变量 `DSH_DL_KERNEL` 指定，`kernelDownloadBase` 换下载源
 - **平台**：`linux-arm64 / linux-x64 / linux-x86(386)`、`darwin-arm64 / darwin-x64`、`win32-x64 / win32-x86(386)`（x86 需内核 Release 的 386 资产，插件 0.5.4 起自动选择；Rust 工具只有 linux-arm64/x64，x86 上 `probe` 回退 Go `detect`）
+- **运行时不需要 Go / Rust / Cargo 工具链**：Go 内核和 Rust 工具都是预编译二进制（linux-arm64 自带；其它平台自动下载内核并缓存）。
+  Go 环境只在**从源码构建内核**时需要；普通 Android 也没有 Go 环境，这不影响使用预编译内核。
 
 ## 速度（实测）
 

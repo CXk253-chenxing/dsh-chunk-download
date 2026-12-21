@@ -39,6 +39,9 @@
 - **Platforms**: `linux-arm64 / linux-x64 / linux-x86 (386)`, `darwin-arm64 / darwin-x64`, `win32-x64 / win32-x86 (386)`
   (x86 uses the kernel release 386 assets; auto-selected since 0.5.4. Rust tools exist for linux-arm64/x64 only; on x86
   `probe` falls back to Go `detect`)
+- **No Go / Rust / Cargo toolchain is needed at runtime**: the Go kernel and Rust tools are prebuilt binaries
+  (linux-arm64 is bundled; other platforms download and cache the kernel automatically). A Go environment is only
+  needed to build the kernel from source; a stock Android device has no Go and still runs the prebuilt kernel.
 
 ## Speed (measured)
 

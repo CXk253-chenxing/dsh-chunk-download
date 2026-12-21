@@ -32,6 +32,8 @@
 - **功能优先的默认值**：`allowedDirRoots` 默认允许常见目录（下载目录 / 用户目录 / 临时目录 / 手机存储；`/etc` 等仍拒绝）；SFTP 未显式配置 `sshHostKey`/`sshKnownHosts` 时默认兼容旧行为（不校验主机密钥）；web POST 不再强制 Origin（有 Origin 时仍校验同源）；`/control` 等仍可配 `webToken`
 - **Magnet 修复**：手动 `btPeers` 在等待 metadata 之前加入（之前 magnet 没 peer 永远拿不到 metadata）；aria2 RPC 也支持 `bt-peers` 选项
 - **全协议 e2e**：内核新增 `TestE2EAllProtocolsBothProtocols`（HTTP / Metalink / HLS / DASH / FTP / SFTP / BT / Magnet 分别走 NDJSON serve 与 aria2 RPC，16/16 通过）；ED2K 真实网络测试见 `TestE2EED2K`（需设 `DSH_E2E_ED2K_LINK`）
+- **运行时无需 Go 工具链**：插件运行时只调用预编译的 Go 内核与 Rust 工具（linux-arm64 自带；其他平台自动下载内核），
+  不会调用 `go` / `cargo`；已用移除 Go/Cargo 的 PATH 跑通全部插件测试。Go 环境仅在从源码构建内核时需要。
 - **完成提示恢复（像旧版一样）**：完成/失败 toast 改由常驻的标题栏胶囊组件托管（portal 到 body，8 秒自动收起），
   不再依赖对话栏槽位是否被占用；调用工具/新增任务时不弹，**下载完成或失败时才弹**「下载完成/失败 · 文件名」。
   首次加载不补弹历史完成任务；工具调用期间就下完的新任务也会补一条完成提示；重试后再次完成会再次提示。
