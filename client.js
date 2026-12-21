@@ -240,24 +240,19 @@ window.__ModuleLoader__.load({
       const multi = unfinished.length > 1
       let bar = null
       if (task) {
+        // 对话栏只占一个很小的窗口：仅百分比 + 细进度条（详情在标题/面板里）
         const ratio = multi ? agg.ratio : ratioOf(task)
         const running = unfinished.some((t) => t.status === 'downloading')
-        const speed = multi ? agg.speed : (task.speed || 0)
-        const meta = running && speed ? fmtSpeed(speed) : (STATUS_TEXT[task.status] || task.status)
-        const name = multi ? `总进度 · ${unfinished.length} 个任务` : (task.filename || task.url)
         const pct = multi ? aggregatePct(agg) : pctText(task)
         bar = h('button', {
-          type: 'button', className: 'cdl-scope cdl-tbar' + (running ? ' cdl-tbar--running' : ''),
+          type: 'button', className: 'cdl-scope cdl-tbar cdl-tbar--mini' + (running ? ' cdl-tbar--running' : ''),
           title: multi ? `共 ${unfinished.length} 个任务 · ${pct}${agg.hasTotal ? ` · ${fmtBytes(agg.done)} / ${fmtBytes(agg.total)}` : ''}` : `${task.filename || task.url} · ${pctText(task)}`,
           'aria-label': multi ? `下载任务 ${unfinished.length} 个，总进度 ${pct}，打开面板` : `下载任务 ${unfinished.length} 个，${task.filename} ${pctText(task)}，打开面板`,
           onClick: () => store.set({ open: true, panelHost: 'toolbar' }),
         },
-          h(IconDownload, { size: 14 }),
-          h('span', { className: 'cdl-tbar-name' }, name),
           h('span', { className: 'cdl-tbar-bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(ratio * 100) },
             h('i', { style: { width: `${ratio * 100}%`, background: accentOf(task.status) } })),
-          h('span', { className: 'cdl-tbar-pct' }, pct),
-          h('span', { className: 'cdl-tbar-speed' }, meta))
+          h('span', { className: 'cdl-tbar-pct' }, pct))
       }
 
       const latest = notices[notices.length - 1]
@@ -437,17 +432,18 @@ window.__ModuleLoader__.load({
 .cdl-row:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
 .cdl-row-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cdl-row-meta { margin-left: auto; font-size: 11px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
-.cdl-tbar { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1; cursor: pointer; max-width: min(340px, 58vw); }
+.cdl-tbar { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-size: 11px; line-height: 1; cursor: pointer; }
+.cdl-tbar--mini { max-width: 86px; padding: 0 6px; gap: 4px; }
 .cdl-tbar:hover { border-color: var(--dsw-alias-border-l2); }
 .cdl-tbar:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
 .cdl-tbar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 130px; }
-.cdl-tbar-bar { position: relative; width: 56px; height: 5px; border-radius: 999px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; flex: none; }
+.cdl-tbar-bar { position: relative; width: 30px; height: 4px; border-radius: 999px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; flex: none; }
 .cdl-tbar-bar > i { display: block; height: 100%; border-radius: 999px; transition: width 300ms ease; }
 .cdl-tbar--running .cdl-tbar-bar > i { background-image: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,.5) 50%, rgba(255,255,255,0) 100%); background-size: 200% 100%; animation: cdl-shimmer 1.2s linear infinite; }
 @keyframes cdl-shimmer { 0% { background-position: 150% 0; } 100% { background-position: -50% 0; } }
 .cdl-tbar-pct { font-variant-numeric: tabular-nums; font-weight: 600; }
 .cdl-tbar-speed { color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
-@media (max-width: 520px) { .cdl-tbar-speed { display: none; } .cdl-tbar-name { max-width: 88px; } }
+@media (max-width: 520px) { .cdl-tbar--mini { max-width: 78px; } }
 .cdl-toast { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 80; display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary); font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.18); animation: cdl-toast-in 220ms ease-out; }
 .cdl-toast--completed { border-color: var(--dsw-alias-state-success-primary); }
 .cdl-toast--completed > svg { color: var(--dsw-alias-state-success-primary); }
@@ -501,16 +497,29 @@ window.__ModuleLoader__.load({
       } catch (_) {}
       const slots = ctx.slots || (ctx.get && ctx.get('slots'))
       if (!slots) { uiLog('slots service unavailable'); return }
-      function mount(slotName, order, label, Component) {
+      /**
+       * 注册槽位：不强行占位。先查槽位的注册列表；如果已有别的插件注册（或我们自己已注册），
+       * 就不注册、后续也不再重试（只记录日志）。fake 测试环境没有 entries() 时视为空列表。
+       */
+      function mount(slotName, order, label, Component, { onlyIfEmpty = false } = {}) {
         try {
           slots.inject(slotName, function () {
             try {
+              const existing = typeof slots.entries === 'function' ? (slots.entries(slotName) || []) : []
+              const others = existing.filter((e) => !(e && e.options && e.options.id === 'chunk-download'))
+              const mine = existing.some((e) => e && e.options && e.options.id === 'chunk-download')
+              if (mine) { uiLog('slot ' + slotName + ' already registered by us; skip'); return function () {} }
+              if (onlyIfEmpty && others.length > 0) {
+                uiLog('slot ' + slotName + ' already occupied by ' + others.length + ' other entry(ies); skip (not forcing registration)')
+                return function () {}
+              }
               return slots.register({ name: slotName, id: 'chunk-download', order, label }, function () { return h(Component, null) })
             } catch (error) { uiLog('register failed [' + slotName + ']: ' + (error && (error.stack || error.message))); return function () {} }
           })
         } catch (error) { uiLog('inject failed [' + slotName + ']: ' + (error && (error.stack || error.message))) }
       }
-      mount('conversation.input.left', 30, '下载进度', ToolbarBar)
+      // 对话栏：只在槽位还没有其他注册时占用一个很小的窗口（百分比）；否则不强行挤占
+      mount('conversation.input.left', 30, '下载进度', ToolbarBar, { onlyIfEmpty: true })
       mount('sidebar.footer.action', 6, '下载', SidebarRow)
       mount('conversation.session.header.utilities', 6, '下载进度', HeaderChip)
       uiLog('apply: done')

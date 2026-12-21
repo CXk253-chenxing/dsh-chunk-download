@@ -402,11 +402,11 @@ test('安全：文件名路径遍历 / 目录白名单 / 危险请求头 / 越�
     await controlHandler({ ...makeMockRequest({ action: 'clear' }), headers: { host: '127.0.0.1:36969', origin: 'http://evil.example', 'content-type': 'application/json' } }, cross.res)
     await cross.wait()
     assert.equal(cross.res.status, 403)
-    // POST 缺 Origin → 403（非浏览器调用请配 webToken）
+    // POST 缺 Origin：功能优先，允许（Host 回环）；跨站 Origin 仍被拒
     const noOrigin = makeMockResponse()
     await controlHandler({ ...makeMockRequest({ action: 'clear' }), headers: { host: '127.0.0.1:36969', 'content-type': 'application/json' } }, noOrigin.res)
     await noOrigin.wait()
-    assert.equal(noOrigin.res.status, 403)
+    assert.ok([200, 400].includes(noOrigin.res.status), `no-origin POST should be allowed, got ${noOrigin.res.status}`)
     // 伪造回环前缀 Host（127.0.0.1.evil.com）→ 403
     const fakeLoop = makeMockResponse()
     await tasksHandler({ method: 'GET', headers: { host: '127.0.0.1.evil.com' } }, fakeLoop.res)

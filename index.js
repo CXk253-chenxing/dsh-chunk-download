@@ -483,7 +483,10 @@ export function apply(ctx, config = {}) {
 
   // ---------------- 选项 / 加任务 / 等待 ----------------
   // ---------------- 安全校验（目录白名单 / 文件名 / 请求头） ----------------
-  const allowedDirRoots = (options.allowedDirRoots.length ? options.allowedDirRoots : [options.dir]).map((p) => path.resolve(p))
+  // 功能优先：默认允许常见目录（下载目录 / 用户目录 / 临时目录 / 手机存储）；/etc 等系统目录仍被拒绝。
+  // 可用 allowedDirRoots 配置覆盖（只允许列出的目录）。
+  const defaultAllowedRoots = [options.dir, os.homedir(), os.tmpdir(), '/tmp', '/storage/emulated/0', '/sdcard']
+  const allowedDirRoots = (options.allowedDirRoots.length ? options.allowedDirRoots : defaultAllowedRoots).map((p) => path.resolve(p))
 
   const localAllowedRoots = options.allowedLocalRoots.length ? options.allowedLocalRoots.map((p) => path.resolve(p)) : allowedDirRoots
 
@@ -840,12 +843,9 @@ export function apply(ctx, config = {}) {
       if (!originOk) return false
     }
     const tokenOk = Boolean(options.webToken) && String(headers['x-chunk-download-token'] || headers['X-Chunk-Download-Token'] || '') === options.webToken
-    if (options.webToken) {
-      if (!tokenOk) return false
-    } else if (method !== 'GET' && method !== 'HEAD' && !originOk) {
-      // POST/写操作必须带同源 Origin（浏览器同源 fetch 会带）；curl 等非浏览器调用请配 webToken
-      return false
-    }
+    if (options.webToken && !tokenOk) return false
+    // 功能优先：POST 不再强制要求 Origin（curl / 本地脚本可直接调用）；
+    // 浏览器跨站请求仍被 Origin 同源校验与 Sec-Fetch-Site 拦截。
     return true
   }
 

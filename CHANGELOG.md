@@ -27,6 +27,11 @@
   - 内核版本兼容：同系列且**不低于**期望版本（旧 patch 拒绝）；读不到版本视为不可用；下载后校验 `SHA256SUMS`（Release 提供时）
   - 连接数上限 64（插件 + 内核）；`nameFromURL` 解码后取末段并清洗
   - 新增 `sshHostKey` / `sshKnownHosts` / `sshInsecureIgnoreHostKey` 工具参数（SFTP 主机密钥校验）
+- **界面：对话栏缩为小窗口**：只显示百分比 + 细进度条（`cdl-tbar--mini`，约 80px），不再挤占其他工具条入口；注册前检查 `slots.entries()`，若槽位已有其他插件注册则**不强行注册**（也不重试）；已注册则跳过
+- **速度显示平滑**：内核进度事件用 ~2s 滑动窗口算速度，避免单个 250ms tick 没有新字节时速度突然清零
+- **功能优先的默认值**：`allowedDirRoots` 默认允许常见目录（下载目录 / 用户目录 / 临时目录 / 手机存储；`/etc` 等仍拒绝）；SFTP 未显式配置 `sshHostKey`/`sshKnownHosts` 时默认兼容旧行为（不校验主机密钥）；web POST 不再强制 Origin（有 Origin 时仍校验同源）；`/control` 等仍可配 `webToken`
+- **Magnet 修复**：手动 `btPeers` 在等待 metadata 之前加入（之前 magnet 没 peer 永远拿不到 metadata）；aria2 RPC 也支持 `bt-peers` 选项
+- **全协议 e2e**：内核新增 `TestE2EAllProtocolsBothProtocols`（HTTP / Metalink / HLS / DASH / FTP / SFTP / BT / Magnet 分别走 NDJSON serve 与 aria2 RPC，16/16 通过）；ED2K 真实网络测试见 `TestE2EED2K`（需设 `DSH_E2E_ED2K_LINK`）
 - 测试：插件 18 个用例（新增版本兼容 2 个）；内核 42 + 4（aria2）个用例。
 
 ## [0.5.6] - 2026-12-21
