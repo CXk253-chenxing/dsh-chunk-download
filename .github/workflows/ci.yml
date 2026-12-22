@@ -16,7 +16,7 @@ jobs:
           - { os: ubuntu-latest, node: 20 }
           - { os: ubuntu-latest, node: 22 }
           - { os: ubuntu-latest, node: 24 }
-          - { os: macos-latest, node: 22 }
+          - { os: macos-15, node: 22 }
           - { os: windows-latest, node: 22 }
     steps:
       - uses: actions/checkout@v4
@@ -51,7 +51,7 @@ jobs:
           mkdir -p ci-bin
           kernel="$PWD/ci-bin/dsh-dl$exe"
           curl -fsSL -o "$kernel" \
-            "https://github.com/CXk253-chenxing/dsh-dl-kernel/releases/latest/download/dsh-dl-$os-$arch$exe"
+            "https://github.com/CXk253-chenxing/tts-kernel/releases/latest/download/tts-kernel-$os-$arch$exe"
           chmod +x "$kernel" || true
 
           # Windows 的 Git Bash 下 $PWD 是 /d/... 形式，转成 D:/... 再给 Node
