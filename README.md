@@ -1,10 +1,12 @@
+[English](README.en.md) | 简体中文
+
 <div align="center">
 
 <img src="icon.svg" width="110" alt="dsh-chunk-download" />
 
 # 分片高速下载 · dsh-chunk-download
 
-**Go 内核 + Rust 工具的多协议下载插件**（DSH / DEEPSEEK_HARNESS）
+**TTS Kernel（Go 内核）+ Rust 工具的多协议下载插件**（DSH / DEEPSEEK_HARNESS）
 
 ![license](https://img.shields.io/badge/license-MIT-3DA639?style=flat-square)
 ![go](https://img.shields.io/badge/kernel-Go-00ADD8?style=flat-square&logo=go&logoColor=white)
@@ -14,7 +16,9 @@
 
 ***
 
-> **0.5.0 是一次大更新**：下载内核换成 Go（`dsh-dl`），协议探测与校验拆成 Rust 工具（`dsh-dl-rs`），宿主与界面全部重写。
+> **0.5.0 是一次大更新**：下载内核换成 Go（TTS Kernel / `tts-kernel`），协议探测与校验拆成 Rust 工具（`dsh-dl-rs`），宿主与界面全部重写。
+>
+> **2026-12 更名**：内核仓库由 `dsh-dl-kernel` 更名为 **TTS Kernel**（`tts-kernel`，Tread The Sky）。本版本（0.5.6）仍使用 `dsh-dl` 可执行/资产名；历史 Release 保留 `dsh-dl-*` 别名，0.6.0 起切换为 `tts-kernel-*`。
 
 ## 功能
 
@@ -32,7 +36,7 @@
 - **工具（agent）**：`chunk_download` · `chunk_download_status` · `chunk_download_control` · `chunk_download_wait` ·
   `chunk_download_probe`（Rust） · `chunk_download_verify`（Rust）
 - **自动获取 Go 内核**：插件自带 `bin/<os>-<arch>/dsh-dl`（本项目含 linux-arm64）；其它平台或缺失时自动从
-  [dsh-dl-kernel Releases](https://github.com/CXk253-chenxing/dsh-dl-kernel/releases) 下载当前平台二进制并缓存到
+  [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases) 下载当前平台二进制并缓存到
   `~/.dsh/chunk-download/bin/<platform>/`；也可用配置 `kernel` / 环境变量 `DSH_DL_KERNEL` 指定，`kernelDownloadBase` 换下载源
 - **平台**：`linux-arm64 / linux-x64 / linux-x86(386)`、`darwin-arm64 / darwin-x64`、`win32-x64 / win32-x86(386)`（x86 需内核 Release 的 386 资产，插件 0.5.4 起自动选择；Rust 工具只有 linux-arm64/x64，x86 上 `probe` 回退 Go `detect`）
 
@@ -75,7 +79,7 @@
 
 ## 参考与致谢
 
-- [dsh-dl-kernel](https://github.com/CXk253-chenxing/dsh-dl-kernel) — 本项目的 Go 下载内核源码（MIT）
+- [TTS Kernel](https://github.com/CXk253-chenxing/tts-kernel) — 本项目的 Go 下载内核源码（MIT；Tread The Sky）
 - [YunX（云析）](https://github.com/CYQawa/YunX) — 最初的灵感来源（0.1–0.4 的实现思路）
 - [Gopeed](https://github.com/GopeedLab/gopeed) / [goed2k](https://github.com/monkeyWie/goed2k)（MIT）— ED2K 客户端
 - [anacrolix/torrent](https://github.com/anacrolix/torrent)（MPL-2.0）— BitTorrent

@@ -1,10 +1,12 @@
+[简体中文](README.md) | English
+
 <div align="center">
 
 <img src="icon.svg" width="110" alt="dsh-chunk-download" />
 
 # Chunked Downloader · dsh-chunk-download
 
-**Multi-protocol downloader for DSH / DEEPSEEK_HARNESS — Go kernel + Rust tools**
+**Multi-protocol downloader for DSH / DEEPSEEK_HARNESS — TTS Kernel (Go) + Rust tools**
 
 ![license](https://img.shields.io/badge/license-MIT-3DA639?style=flat-square)
 
@@ -12,8 +14,10 @@
 
 ***
 
-> **0.5.0 is a big update**: the download kernel moved to Go (`dsh-dl`), protocol probing and checksum
+> **0.5.0 is a big update**: the download kernel moved to Go (TTS Kernel / `tts-kernel`), protocol probing and checksum
 > verification are Rust tools (`dsh-dl-rs`), and both the host and the UI were rewritten.
+>
+> **Dec 2026 rename**: the kernel repo was renamed from `dsh-dl-kernel` to **TTS Kernel** (`tts-kernel`, Tread The Sky). This release (0.5.6) still uses the `dsh-dl` executable/asset names; historical releases keep `dsh-dl-*` aliases and 0.6.0+ switches to `tts-kernel-*`.
 
 ## Features
 
@@ -33,7 +37,7 @@
   `chunk_download_probe` (Rust), `chunk_download_verify` (Rust)
 - **Auto-provisioned Go kernel**: a `bin/<os>-<arch>/dsh-dl` is bundled (linux-arm64 in this repo); on other
   platforms (or if missing) the plugin downloads the matching binary from
-  [dsh-dl-kernel releases](https://github.com/CXk253-chenxing/dsh-dl-kernel/releases) and caches it under
+  [TTS Kernel releases](https://github.com/CXk253-chenxing/tts-kernel/releases) and caches it under
   `~/.dsh/chunk-download/bin/<platform>/`. Override with config `kernel`, env `DSH_DL_KERNEL` or `kernelDownloadBase`
 - **Platforms**: `linux-arm64 / linux-x64 / linux-x86 (386)`, `darwin-arm64 / darwin-x64`, `win32-x64 / win32-x86 (386)`
   (x86 uses the kernel release 386 assets; auto-selected since 0.5.4. Rust tools exist for linux-arm64/x64 only; on x86
@@ -72,7 +76,7 @@
 
 ## References & thanks
 
-- [dsh-dl-kernel](https://github.com/CXk253-chenxing/dsh-dl-kernel) — the Go download kernel source (MIT)
+- [TTS Kernel](https://github.com/CXk253-chenxing/tts-kernel) — the Go download kernel source (MIT; Tread The Sky)
 - [YunX](https://github.com/CYQawa/YunX) — original inspiration (0.1–0.4 design)
 - [Gopeed](https://github.com/GopeedLab/gopeed) / [goed2k](https://github.com/monkeyWie/goed2k) (MIT) — ED2K client
 - [anacrolix/torrent](https://github.com/anacrolix/torrent) (MPL-2.0) — BitTorrent
