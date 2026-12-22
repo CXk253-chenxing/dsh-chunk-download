@@ -295,6 +295,33 @@ test('端到端：control 暂停 → 状态 paused → resume 续传完成', asy
   }
 })
 
+test('卸载/更新竞态：内核仍在下载时 dispose，不能再启动内核子进程', async () => {
+  const root = await makeTempDir()
+  const stateDir = path.join(root, 'state')
+  const marker = path.join(root, 'kernel-spawned')
+  const script = `#!/bin/sh\nif [ "$1" = "version" ]; then echo "dsh-dl 0.7.0"; exit 0; fi\necho "$@" > "${marker}"\nexit 0\n`
+  const buf = Buffer.concat([Buffer.from(script), Buffer.alloc(1024 * 1024 + 64, 0x23)])
+  const fetchImpl = (url, init = {}) => new Promise((resolve, reject) => {
+    if (String(url).includes('SHA256SUMS')) { resolve({ ok: false, status: 404 }); return }
+    const timer = setTimeout(() => resolve({ ok: true, status: 200, arrayBuffer: async () => buf }), 300)
+    init.signal?.addEventListener('abort', () => {
+      clearTimeout(timer)
+      const error = new Error('aborted')
+      error.name = 'AbortError'
+      reject(error)
+    }, { once: true })
+  })
+  const { ctx, dispose } = createFakeContext()
+  apply(ctx, {
+    dir: path.join(root, 'out'), stateDir, kernelVersion: 'v0.7.0',
+    kernelDownloadBase: 'https://example.invalid/releases', fetchImpl, notifyOnComplete: false,
+  })
+  await dispose()
+  await new Promise((resolve) => setTimeout(resolve, 600))
+  await assert.rejects(fsp.access(marker), 'dispose 后不应再启动内核子进程')
+  await fsp.rm(root, { recursive: true, force: true })
+})
+
 test('Rust 工具：chunk_download_probe 与 chunk_download_verify', async () => {
   const payload = makePayload(128 * 1024)
   const server = await startFileServer({ payload })

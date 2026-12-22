@@ -6,6 +6,8 @@
 
 安全加固 + 文档测试数据更新（依据 2026-12-20 第三方复核报告）：
 
+- **退出/更新稳定性修复（2026-12-22 内容更新，版本仍为 0.5.6）**：插件卸载/更新时如果内核仍在下载/校验，dispose 之后仍可能启动内核子进程，残留子进程会拖住旧 Web/容器退出。现在 dispose 会中止进行中的请求、不再启动内核，并等待内核子进程退出（SIGTERM → SIGKILL 兜底）；另加进程 exit 钩子；自带内核升级为带 `PR_SET_PDEATHSIG` 的 0.5.5 构建（父进程被强杀时内核随之退出）。
+
 - **S1 文件名路径遍历**：`filename`/`name` 只接受纯文件名，拒绝 `/`、`\`、`..`（内核 `Add` 同样校验，`reserveName`/BT/Metalink 名称统一清洗）。
 - **S1b 目录白名单**：新增 `allowedDirRoots` 配置（默认只允许 `dir`）；`dir` 不在范围内直接拒绝并提示如何配置。
 - **S2 verify 任意文件**：`chunk_download_verify` 的 `path` 限制在 `allowedDirRoots` 内。
