@@ -21,7 +21,7 @@ async function run(connections) {
   const root = await makeTempDir('chunk-dl-bench-')
   const stateDir = path.join(root, 'state')
   const { binary } = await ensureKernelBinary({ stateDir })
-  if (!binary) throw new Error('找不到 Go 内核（可设置 DSH_DL_KERNEL 指向 dsh-dl）')
+  if (!binary) throw new Error('找不到 Go 内核（可设置 TTS_KERNEL 指向 tts-kernel）')
   const client = new KernelClient({ binary, stateDir, log: () => {} })
   client.start()
   try {

@@ -2,9 +2,9 @@
  * SPDX-License-Identifier: MIT
  * chunk-download —— DEEPSEEK_HARNESS 下载插件（宿主侧）。
  *
- * 0.5.0 起下载内核换成 Go 版 `dsh-dl`（源码 /root/dsh-dl-kernel，多协议：
+ * 0.5.0 起下载内核换成 Go 版 TTS Kernel（`tts-kernel`，源码 /root/tts-kernel，多协议：
  * HTTP/HTTPS、FTP/FTPS、SFTP、Metalink、HLS、DASH、BitTorrent、ED2K），
- * 通过 NDJSON（`dsh-dl serve`）驱动。浏览器半身 client.js 未变：
+ * 通过 NDJSON（`tts-kernel serve`）驱动。浏览器半身 client.js 未变：
  * 工具栏进度条、会话标题栏胶囊、侧边栏入口、浮动面板。
  *
  * 注册的工具：
@@ -220,7 +220,7 @@ export function apply(ctx, config = {}) {
     } catch {}
   }
 
-  // 内核客户端：懒初始化。找不到内置/配置的内核时，会从 dsh-dl-kernel 的 GitHub Release 自动下载并缓存。
+  // 内核客户端：懒初始化。找不到内置/配置的内核时，会从 tts-kernel 的 GitHub Release 自动下载并缓存。
   let kernel = null
   let kernelBinary = ''
   let kernelSource = ''
@@ -244,7 +244,7 @@ export function apply(ctx, config = {}) {
         kernelError = String(error?.message ?? error)
       }
       if (!kernelBinary) {
-        log('warn', `找不到 Go 内核（${kernelError || '未知原因'}）：可设置配置 kernel / 环境变量 DSH_DL_KERNEL，或联网等待插件自动下载`)
+        log('warn', `找不到 Go 内核（${kernelError || '未知原因'}）：可设置配置 kernel / 环境变量 TTS_KERNEL（旧 DSH_DL_KERNEL），或联网等待插件自动下载`)
         return null
       }
       kernel = new KernelClient({
@@ -264,7 +264,7 @@ export function apply(ctx, config = {}) {
   /** 取内核客户端；没有内核时抛出带解决方法的错误。 */
   async function getKernel() {
     const k = await initKernel()
-    if (!k) throw new Error(`找不到 Go 内核二进制（dsh-dl）。可设置配置 kernel / 环境变量 DSH_DL_KERNEL，或让插件联网自动下载（${kernelError || '下载失败'}）`)
+    if (!k) throw new Error(`找不到 Go 内核二进制（tts-kernel）。可设置配置 kernel / 环境变量 TTS_KERNEL（旧 DSH_DL_KERNEL），或让插件联网自动下载（${kernelError || '下载失败'}）`)
     return k
   }
 
@@ -1157,7 +1157,7 @@ export function apply(ctx, config = {}) {
       }
       // 没有 Rust 工具时回退到 Go 内核的 detect
       const k = await getKernel().catch(() => null)
-      if (!k) return { ok: false, text: '找不到内核/Rust 工具二进制（可设置 kernel / DSH_DL_KERNEL，或等插件自动下载完成）' }
+      if (!k) return { ok: false, text: '找不到内核/Rust 工具二进制（可设置 kernel / TTS_KERNEL，或等插件自动下载完成）' }
       const result = await k.detect(String(args.url ?? ''))
       return { ok: result.ok, tool: 'go', text: result.text }
     },

@@ -1,11 +1,11 @@
 # chunk-download（下载）bundle patch
 # 注册宿主插件：给 agent 提供 chunk_download / status / control / wait / probe 五个工具。
-# 0.5.0 起内核为 Go 版 dsh-dl（HTTP/FTP/SFTP/HLS/DASH/BT/ED2K/Metalink）。
+# 0.5.0 起内核为 Go 版 TTS Kernel（`tts-kernel`，HTTP/FTP/SFTP/HLS/DASH/BT/ED2K/Metalink）。
 - insert:
     - id: chunk-download
       name: 'dsh-chunk-download'
       config:
-        # 内核二进制（留空则自动找 bin/<os>-<arch>/dsh-dl → /root/dsh-dl-kernel/dsh-dl）
+        # 内核二进制（留空则自动找 bin/<os>-<arch>/tts-kernel → /root/tts-kernel/tts-kernel）
         kernel: ''
         # 自动下载 Go 内核的基地址（默认内核仓库 releases/latest/download）；留空用默认
         kernelDownloadBase: ''

@@ -4,12 +4,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { ensureKernelBinary, kernelAssetName, kernelCachePath, platformKey, DEFAULT_KERNEL_VERSION, parseKernelVersion, isKernelVersionCompatible } from '../lib/kernel.js'
+import { ensureKernelBinary, resolveKernelBinary, kernelAssetName, kernelCachePath, platformKey, DEFAULT_KERNEL_VERSION, parseKernelVersion, isKernelVersionCompatible } from '../lib/kernel.js'
 import { makePayload, makeTempDir, startFileServer } from './helpers.mjs'
 
 /** 生成一个 >1MB 的可执行假内核（打印指定版本），用于下载/缓存/版本校验测试。 */
 function fakeKernelScript(version) {
-  const head = `#!/bin/sh\necho "dsh-dl ${version}"\n`
+  const head = `#!/bin/sh\necho "tts-kernel ${version}"\n`
   return Buffer.concat([Buffer.from(head), Buffer.alloc(1024 * 1024 + 64, 0x23)])
 }
 
@@ -69,7 +69,7 @@ test('ensureKernelBinary：下载失败 → 返回空 binary + error（不抛异
 
 test('ensureKernelBinary：显式 config.kernel 优先', async () => {
   const root = await makeTempDir()
-  const fake = path.join(root, 'my-dsh-dl')
+  const fake = path.join(root, 'my-tts-kernel')
   await fsp.writeFile(fake, 'x', { mode: 0o755 })
   try {
     const res = await ensureKernelBinary({ config: { kernel: fake }, stateDir: root, localResolver: ({ kernel }) => kernel || '' })
@@ -80,15 +80,37 @@ test('ensureKernelBinary：显式 config.kernel 优先', async () => {
   }
 })
 
+test('resolveKernelBinary：TTS_KERNEL 优先，旧 DSH_DL_KERNEL 仍兼容', async () => {
+  const root = await makeTempDir()
+  const fake = path.join(root, 'my-tts-kernel')
+  await fsp.writeFile(fake, 'x', { mode: 0o755 })
+  const oldTts = process.env.TTS_KERNEL
+  const oldDsh = process.env.DSH_DL_KERNEL
+  try {
+    process.env.TTS_KERNEL = fake
+    delete process.env.DSH_DL_KERNEL
+    assert.equal(resolveKernelBinary({}), fake)
+    delete process.env.TTS_KERNEL
+    process.env.DSH_DL_KERNEL = fake
+    assert.equal(resolveKernelBinary({}), fake, '旧环境变量仍应兼容')
+  } finally {
+    if (oldTts === undefined) delete process.env.TTS_KERNEL
+    else process.env.TTS_KERNEL = oldTts
+    if (oldDsh === undefined) delete process.env.DSH_DL_KERNEL
+    else process.env.DSH_DL_KERNEL = oldDsh
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
 test('kernelAssetName：插件平台键 → 内核 Release 资产名（x64 映射 amd64 / win32 映射 windows）', () => {
-  assert.equal(kernelAssetName('linux', 'arm64'), 'dsh-dl-linux-arm64')
-  assert.equal(kernelAssetName('linux', 'x64'), 'dsh-dl-linux-amd64')
-  assert.equal(kernelAssetName('darwin', 'arm64'), 'dsh-dl-darwin-arm64')
-  assert.equal(kernelAssetName('darwin', 'x64'), 'dsh-dl-darwin-amd64')
-  assert.equal(kernelAssetName('win32', 'x64'), 'dsh-dl-windows-amd64.exe')
-  assert.equal(kernelAssetName('win32', 'arm64'), 'dsh-dl-windows-arm64.exe')
-  assert.equal(kernelAssetName('linux', 'ia32'), 'dsh-dl-linux-386')
-  assert.equal(kernelAssetName('win32', 'ia32'), 'dsh-dl-windows-386.exe')
+  assert.equal(kernelAssetName('linux', 'arm64'), 'tts-kernel-linux-arm64')
+  assert.equal(kernelAssetName('linux', 'x64'), 'tts-kernel-linux-amd64')
+  assert.equal(kernelAssetName('darwin', 'arm64'), 'tts-kernel-darwin-arm64')
+  assert.equal(kernelAssetName('darwin', 'x64'), 'tts-kernel-darwin-amd64')
+  assert.equal(kernelAssetName('win32', 'x64'), 'tts-kernel-windows-amd64.exe')
+  assert.equal(kernelAssetName('win32', 'arm64'), 'tts-kernel-windows-arm64.exe')
+  assert.equal(kernelAssetName('linux', 'ia32'), 'tts-kernel-linux-386')
+  assert.equal(kernelAssetName('win32', 'ia32'), 'tts-kernel-windows-386.exe')
 })
 
 test('platformKey：x86（ia32）平台键为 linux-x86 / win32-x86（不再误判成 x64）', () => {
@@ -126,7 +148,7 @@ test('ensureKernelBinary：默认按 kernelVersion pin 下载（releases/downloa
 })
 
 test('内核版本兼容：同主版本（0.x 同次版本）即兼容，不要求逐位相等', () => {
-  assert.deepEqual(parseKernelVersion('dsh-dl 0.6.0'), [0, 6, 0])
+  assert.deepEqual(parseKernelVersion('tts-kernel 0.6.0'), [0, 6, 0])
   assert.deepEqual(parseKernelVersion('v1.2.3'), [1, 2, 3])
   assert.equal(parseKernelVersion('abc'), null)
   assert.equal(isKernelVersionCompatible('0.6.0', 'v0.6.0'), true)
@@ -145,20 +167,20 @@ test('ensureKernelBinary：找到兼容内核就复用（同系列非破坏性�
   const root = await makeTempDir()
   const mk = async (name, version) => {
     const p = path.join(root, name)
-    await fsp.writeFile(p, `#!/bin/sh\necho "dsh-dl ${version}"\n`, { mode: 0o755 })
+    await fsp.writeFile(p, `#!/bin/sh\necho "tts-kernel ${version}"\n`, { mode: 0o755 })
     await fsp.chmod(p, 0o755)
     return p
   }
   try {
     // 期望 0.6.0，实际 0.6.7 → 兼容，直接复用
-    const compat = await mk('dsh-dl-compat', '0.6.7')
+    const compat = await mk('tts-kernel-compat', '0.6.7')
     const r1 = await ensureKernelBinary({ config: { kernelVersion: 'v0.6.0' }, stateDir: path.join(root, 's1'), localResolver: () => compat })
     assert.equal(r1.binary, compat)
     assert.equal(r1.source, 'local')
     assert.equal(r1.version, '0.6.7')
 
     // 期望 0.6.0，实际 0.5.9 → 不兼容，跳过本地去下载（用自定义 base 模拟下载）
-    const incompat = await mk('dsh-dl-old', '0.5.9')
+    const incompat = await mk('tts-kernel-old', '0.5.9')
     const buf = Buffer.alloc(1024 * 1024 + 16, 3)
     let seen = ''
     const r2 = await ensureKernelBinary({
@@ -168,7 +190,7 @@ test('ensureKernelBinary：找到兼容内核就复用（同系列非破坏性�
       fetchImpl: async (url) => { seen = String(url); return { ok: true, status: 200, arrayBuffer: async () => buf } },
     })
     assert.equal(r2.source, 'download')
-    assert.ok(seen.includes('/dsh-dl-'), `应尝试下载：${seen}`)
+    assert.ok(seen.includes('/tts-kernel-'), `应尝试下载：${seen}`)
   } finally {
     await fsp.rm(root, { recursive: true, force: true })
   }

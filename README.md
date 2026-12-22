@@ -1,10 +1,12 @@
+[English](README.en.md) | 简体中文
+
 <div align="center">
 
 <img src="icon.svg" width="110" alt="dsh-chunk-download" />
 
 # 分片高速下载 · dsh-chunk-download
 
-**Go 内核 + Rust 工具的多协议下载插件**（DSH / DEEPSEEK_HARNESS）
+**TTS Kernel（Go 内核）+ Rust 工具的多协议下载插件**（DSH / DEEPSEEK_HARNESS）
 
 ![license](https://img.shields.io/badge/license-MIT-3DA639?style=flat-square)
 ![go](https://img.shields.io/badge/kernel-Go-00ADD8?style=flat-square&logo=go&logoColor=white)
@@ -14,7 +16,9 @@
 
 ***
 
-> **0.5.0 是一次大更新**：下载内核换成 Go（`dsh-dl`），协议探测与校验拆成 Rust 工具（`dsh-dl-rs`），宿主与界面全部重写。
+> **0.5.0 是一次大更新**：下载内核换成 Go（TTS Kernel / `tts-kernel`），协议探测与校验拆成 Rust 工具（`dsh-dl-rs`），宿主与界面全部重写。
+>
+> **2026-12 更名**：内核由 `dsh-dl` / `dsh-dl-kernel` 更名为 **TTS Kernel**（`tts-kernel`，仓库 `tts-kernel`）；历史 Release 保留 `dsh-dl-*` 别名资产兼容旧插件。
 
 ## 功能
 
@@ -32,10 +36,10 @@
   多任务时显示**总进度**（聚合已下载 / 总大小 + 总速度 + 剩余时间），`chunk_download_status` 也输出总进度行
 - **工具（agent）**：`chunk_download` · `chunk_download_status` · `chunk_download_control` · `chunk_download_wait` ·
   `chunk_download_probe`（Rust） · `chunk_download_verify`（Rust）
-- **内核侧**：`dsh-dl serve`（NDJSON over stdio，插件用）/ `dsh-dl rpc`（aria2 JSON-RPC 兼容，独立进程）；协议文档见内核仓库 `docs/`
-- **自动获取 Go 内核**：插件自带 `bin/<os>-<arch>/dsh-dl`（本项目含 linux-arm64）；其它平台或缺失时自动从
-  [dsh-dl-kernel Releases](https://github.com/CXk253-chenxing/dsh-dl-kernel/releases) 下载当前平台二进制并缓存到
-  `~/.dsh/chunk-download/bin/<platform>/`；也可用配置 `kernel` / 环境变量 `DSH_DL_KERNEL` 指定，`kernelDownloadBase` 换下载源
+- **内核侧**：`tts-kernel serve`（NDJSON over stdio，插件用）/ `tts-kernel rpc`（aria2 JSON-RPC 兼容，独立进程）；协议文档见内核仓库 `docs/`
+- **自动获取 Go 内核**：插件自带 `bin/<os>-<arch>/tts-kernel`（本项目含 linux-arm64）；其它平台或缺失时自动从
+  [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases) 下载当前平台二进制并缓存到
+  `~/.dsh/chunk-download/bin/<platform>/`；也可用配置 `kernel` / 环境变量 `TTS_KERNEL`（旧 `DSH_DL_KERNEL` 仍兼容）指定，`kernelDownloadBase` 换下载源
 - **平台**：`linux-arm64 / linux-x64 / linux-x86(386)`、`darwin-arm64 / darwin-x64`、`win32-x64 / win32-x86(386)`（x86 需内核 Release 的 386 资产，插件 0.5.4 起自动选择；Rust 工具只有 linux-arm64/x64，x86 上 `probe` 回退 Go `detect`）
 - **运行时不需要 Go / Rust / Cargo 工具链**：Go 内核和 Rust 工具都是预编译二进制（linux-arm64 自带；其它平台自动下载内核并缓存）。
   Go 环境只在**从源码构建内核**时需要；普通 Android 也没有 Go 环境，这不影响使用预编译内核。
@@ -79,12 +83,12 @@
   版本校验按兼容规则（同主版本；0.x 需同次版本且不低于期望），并校验二进制自报版本；Release 提供 `SHA256SUMS` 时校验哈希；置空才跟 `latest`
 - **NDJSON 协议防呆**：`serve` 只传控制信息，字段白名单（`op/id/url/urls/rate/options`，options 也有白名单），拒绝内联二进制；本地 `.torrent`/`.meta4` 用文件路径传入；大块数据走文件/共享内存/fd
 - **内核侧协议安全（0.6.0）**：SFTP 主机密钥校验（配置 `sshHostKey` / `sshKnownHosts` 时严格校验；未配置时兼容旧行为）；ED2K/FTP/SFTP/HLS/DASH 派生名统一清洗；写入前拒绝符号链接（.part/final）；跨主机子请求不发送敏感头（Cookie/Authorization/X-SSH-Key 等）+ 重定向最多 10 跳；HLS/DASH 分片数/大小上限与并发上限（防 OOM）；ffmpeg 用临时文件 + 协议白名单 + `-nostdin`；状态文件 0600
-- **aria2 JSON-RPC 兼容层**：内核另有独立子命令 `dsh-dl rpc`（默认 `127.0.0.1:6800/jsonrpc`，兼容 AriaNg 等客户端）；**插件始终走 NDJSON over stdio，不启用 RPC**，两者互不干扰
+- **aria2 JSON-RPC 兼容层**：内核另有独立子命令 `tts-kernel rpc`（默认 `127.0.0.1:6800/jsonrpc`，兼容 AriaNg 等客户端）；**插件始终走 NDJSON over stdio，不启用 RPC**，两者互不干扰
 - 已知取舍：`probe` 的 `file://` 返回 `ok=false`；`headers` 允许自定义 Cookie/UA 等常规头（SSRF 风险由调用方约束）
 
 ## 参考与致谢
 
-- [dsh-dl-kernel](https://github.com/CXk253-chenxing/dsh-dl-kernel) — 本项目的 Go 下载内核源码（MIT）
+- [TTS Kernel](https://github.com/CXk253-chenxing/tts-kernel) — 本项目的 Go 下载内核源码（MIT；Tread The Sky）
 - [YunX（云析）](https://github.com/CYQawa/YunX) — 最初的灵感来源（0.1–0.4 的实现思路）
 - [Gopeed](https://github.com/GopeedLab/gopeed) / [goed2k](https://github.com/monkeyWie/goed2k)（MIT）— ED2K 客户端
 - [anacrolix/torrent](https://github.com/anacrolix/torrent)（MPL-2.0）— BitTorrent

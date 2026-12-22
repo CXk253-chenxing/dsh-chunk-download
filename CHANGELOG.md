@@ -6,6 +6,10 @@
 
 跨度较大的一次更新（NDJSON 协议不变，插件仍走 NDJSON over stdio）：
 
+- **内核更名**：下载内核由 `dsh-dl` / `dsh-dl-kernel` 更名为 **TTS Kernel**（`tts-kernel`，Tread The Sky）；
+  插件检索的仓库、资产名、缓存/自带二进制路径同步改为 `tts-kernel*`，并支持环境变量 `TTS_KERNEL`（旧 `DSH_DL_KERNEL` 兼容）；
+  历史内核 Release 保留 `dsh-dl-*` 别名资产，旧插件仍可下载。
+
 - **总进度显示**：`summaryOf` 增加 `activeTasks/activeTotal/activeDone/activeProgress/activeEta/unknownTotal`；
   工具栏进度条、标题栏胶囊、侧边栏、任务面板在多个任务时显示聚合总进度（已下载/总大小 + 总速度 + 剩余），
   `chunk_download_status` 列表也输出「总进度」行（大小未知的任务单独计数）。

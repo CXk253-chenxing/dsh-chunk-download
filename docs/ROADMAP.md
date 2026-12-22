@@ -1,6 +1,6 @@
 # Roadmap / 待办（留到后面的功能）
 
-> 记录时间：2026-12，0.5.0 内核切换到 Go（`dsh-dl`）之后。
+> 记录时间：2026-12，0.5.0 内核切换到 Go（TTS Kernel / `tts-kernel`）之后。
 > 这些是**明确决定暂缓**的功能，先记下来避免以后忘记。
 > 现状：内核已经具备基础设施（HLS/DASH/直播解析、批量、选择性下载、镜像、限速、校验），
 > 缺的主要是「**链接解析层**」与「**递归调度层**」。
@@ -60,6 +60,6 @@
 
 ## 相关位置
 
-- Go 内核源码：`/root/dsh-dl-kernel`（`internal/engine/`、README 的 M0–M6.6 说明）
+- Go 内核源码：`/root/tts-kernel`（`internal/engine/`、README 的 M0–M6.6 说明）
 - Rust 工具：`rust/`（`probe` 协议探测、`checksum`/`verify` 多算法校验）
 - 插件：`index.js`（工具/路由/通知）、`client.js`（工具栏进度条/通知/面板）、`lib/kernel.js`（内核客户端）
