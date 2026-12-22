@@ -6,6 +6,9 @@
 
 跨度较大的一次更新（NDJSON 协议不变，插件仍走 NDJSON over stdio）：
 
+- **退出/更新稳定性修复（自检发现）**：插件加载时会启动内核子进程；此前如果插件在 `ensureKernelBinary` 仍等待（下载/版本校验）时被卸载/更新，dispose 之后仍可能创建并启动内核子进程，残留子进程会拖住旧 Web / 容器退出（表现为「无法确认旧 Web 已退出」）。
+  现在 dispose 会标记已销毁、中止进行中的下载/校验请求，并等待内核子进程退出（SIGTERM → 500ms 后 SIGKILL 兜底）；同时注册进程 exit 钩子兜底结束子进程。
+  内核 `serve` 在 Linux/Android 上还通过 `PR_SET_PDEATHSIG(SIGKILL)` 保证父 Web 被强杀时子进程随之退出。
 - **内核更名**：下载内核由 `dsh-dl` / `dsh-dl-kernel` 更名为 **TTS Kernel**（`tts-kernel`，Tread The Sky）；
   插件检索的仓库、资产名、缓存/自带二进制路径同步改为 `tts-kernel*`，并支持环境变量 `TTS_KERNEL`（旧 `DSH_DL_KERNEL` 兼容）；
   历史内核 Release 保留 `dsh-dl-*` 别名资产，旧插件仍可下载。

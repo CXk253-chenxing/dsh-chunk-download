@@ -226,23 +226,36 @@ export function apply(ctx, config = {}) {
   let kernelSource = ''
   let kernelError = ''
   let kernelInit = null
+  let disposed = false
+  const kernelAbort = new AbortController()
 
   /** 解析/自动获取内核二进制并启动内核进程（只执行一次，不阻塞插件加载）。 */
   function initKernel() {
     if (!kernelInit) kernelInit = (async () => {
       try {
+        const baseFetch = options.fetchImpl || fetch
+        // 插件被卸载/Web 退出时中止仍在进行的下载/校验请求，避免旧 Web 进程被未完成的 fetch 拖住。
+        const fetchImpl = (url, init = {}) => {
+          let signal = kernelAbort.signal
+          if (init.signal && typeof AbortSignal.any === 'function') signal = AbortSignal.any([init.signal, kernelAbort.signal])
+          else if (init.signal) signal = kernelAbort.signal
+          return baseFetch(url, { ...init, signal })
+        }
         const ensured = await ensureKernelBinary({
           config: { kernel: options.kernel, kernelDownloadBase: options.kernelDownloadBase, kernelVersion: options.kernelVersion },
           stateDir: options.stateDir,
-          log,
-          fetchImpl: options.fetchImpl,
+          log: (level, message) => { if (!disposed) log(level, message) },
+          fetchImpl,
         })
         kernelBinary = ensured.binary
         kernelSource = ensured.source
         kernelError = ensured.error || ''
       } catch (error) {
-        kernelError = String(error?.message ?? error)
+        if (!disposed) kernelError = String(error?.message ?? error)
       }
+      // dispose 可能发生在 ensureKernelBinary 等待期间：此时绝不能再创建/启动内核子进程，
+      // 否则子进程句柄会让旧的 Web 进程无法退出。
+      if (disposed) return null
       if (!kernelBinary) {
         log('warn', `找不到 Go 内核（${kernelError || '未知原因'}）：可设置配置 kernel / 环境变量 TTS_KERNEL（旧 DSH_DL_KERNEL），或联网等待插件自动下载`)
         return null
@@ -801,8 +814,22 @@ export function apply(ctx, config = {}) {
   }
 
   // ---------------- 启动内核 / 收尾 ----------------
+  // 兜底：即使宿主没有走插件 dispose 直接 process.exit，也要把内核子进程一并结束，
+  // 否则残留子进程会让旧 Web / 容器无法确认退出。
+  const onProcessExit = () => {
+    try { kernel?.kill?.('SIGKILL') } catch {}
+  }
+  process.once('exit', onProcessExit)
   ctx.effect?.(() => () => {
-    kernel?.stop()
+    disposed = true
+    try { kernelAbort.abort() } catch {}
+    try { process.removeListener('exit', onProcessExit) } catch {}
+    for (const timer of terminalTimers.values()) clearTimeout(timer)
+    terminalTimers.clear()
+    const k = kernel
+    kernel = null
+    // 等待内核子进程退出（带 SIGKILL 兜底），避免旧 Web 进程因残留子进程而无法退出。
+    return k?.stop?.()
   })
   initKernel()
 
