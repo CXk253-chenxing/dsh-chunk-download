@@ -12,12 +12,13 @@ import vm from 'node:vm'
 
 const CLIENT_PATH = new URL('../client.js', import.meta.url)
 
-async function loadClientModule() {
+async function loadClientModule(globals = {}) {
   const code = await fsp.readFile(CLIENT_PATH, 'utf8')
   let loaded = null
   const sandbox = {
     window: { __ModuleLoader__: { load: (mod) => { loaded = mod } } },
     console,
+    ...globals,
   }
   vm.runInNewContext(code, sandbox)
   assert.ok(loaded, 'client.js 必须调用 window.__ModuleLoader__.load')
@@ -152,6 +153,59 @@ test('客户端半身：对话栏槽位被占用时不强行注册，标题栏/�
   )
 })
 
+function renderFakeTree(node) {
+  if (Array.isArray(node)) return node.map(renderFakeTree)
+  if (!node || typeof node !== 'object') return node
+  if (typeof node.type === 'function') return renderFakeTree(node.type(node.props))
+  return { ...node, children: renderFakeTree(node.children) }
+}
+function treeText(node) {
+  if (node === null || node === undefined || typeof node === 'boolean') return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(treeText).join('')
+  return treeText(node.children)
+}
+function findNodes(node, predicate, found = []) {
+  if (Array.isArray(node)) {
+    for (const child of node) findNodes(child, predicate, found)
+  } else if (node && typeof node === 'object') {
+    if (predicate(node)) found.push(node)
+    findNodes(node.children, predicate, found)
+  }
+  return found
+}
+
+test('面板交互：筛选、批量操作、单条移除和模态语义可见', async () => {
+  const mod = await loadClientModule()
+  const exportsObj = mod.factory(() => fakeReact())
+  const registrations = []
+  const slots = {
+    inject: (_name, callback) => callback(),
+    register: (options, component) => { registrations.push({ options, component }); return () => {} },
+  }
+  exportsObj.apply({ get: (key) => (key === 'slots' ? slots : undefined) })
+  exportsObj.__internal.store.set({
+    data: {
+      summary: { downloading: 1, completed: 1 },
+      tasks: [
+        { id: 'dl_1', status: 'downloading', filename: 'node-v22.tar.gz', total: 100, downloaded: 45 },
+        { id: 'dl_2', status: 'completed', filename: 'SHASUMS256.txt', total: 10, downloaded: 10 },
+      ],
+    },
+    open: true, panelHost: 'header', notices: [], pending: {},
+  })
+  const registration = registrations.find((item) => item.options.name === 'conversation.session.header.utilities')
+  const tree = renderFakeTree(registration.component())
+  const text = treeText(tree)
+  assert.ok(text.includes('全部 2') && text.includes('进行中 1') && text.includes('已结束 1'))
+  assert.ok(text.includes('全部暂停') && text.includes('清理已结束'))
+  assert.ok(text.includes('总进度'), '0.6.0 应保留总进度汇总行')
+  const labels = findNodes(tree, (node) => node.props && node.props['aria-label']).map((node) => node.props['aria-label'])
+  assert.ok(labels.includes('暂停 node-v22.tar.gz'))
+  assert.ok(labels.includes('移除记录 SHASUMS256.txt'))
+  assert.equal(findNodes(tree, (node) => node.props && node.props['aria-modal'] === true).length, 1)
+})
+
 test('客户端半身：格式化函数与主题令牌', async () => {
   const mod = await loadClientModule()
   const exportsObj = mod.factory(() => fakeReact())
@@ -174,4 +228,80 @@ test('客户端半身：格式化函数与主题令牌', async () => {
   for (const token of ['--dsw-alias-brand-primary', '--dsw-alias-state-success-primary', '--dsw-alias-border-l1']) {
     assert.ok(code.includes(token), `样式应只用主题令牌，缺少 ${token}`)
   }
+})
+
+test('任务筛选：进行中包含暂停，已结束包含失败与取消', async () => {
+  const mod = await loadClientModule()
+  const internal = mod.factory(() => fakeReact()).__internal
+  const tasks = [
+    { id: '1', status: 'downloading' },
+    { id: '2', status: 'queued' },
+    { id: '3', status: 'paused' },
+    { id: '4', status: 'completed' },
+    { id: '5', status: 'failed' },
+    { id: '6', status: 'canceled' },
+  ]
+  assert.deepEqual(internal.filterTasks(tasks, 'active').map((task) => task.id), ['1', '2', '3'])
+  assert.deepEqual(internal.filterTasks(tasks, 'done').map((task) => task.id), ['4', '5', '6'])
+  assert.equal(internal.filterTasks(tasks, 'all').length, 6)
+})
+
+test('控制操作：校验 HTTP 错误、清理 pending，并保留操作原因', async () => {
+  const requests = []
+  const fetchMock = async (url, options) => {
+    requests.push({ url, options })
+    return { ok: false, json: async () => ({ ok: false, error: '内核未就绪' }) }
+  }
+  const mod = await loadClientModule({ fetch: fetchMock, AbortSignal })
+  const internal = mod.factory(() => fakeReact()).__internal
+  internal.store.set({ data: { tasks: [], summary: {} }, pending: {}, actionError: null })
+
+  const ok = await internal.control('pause', 'dl_1')
+  assert.equal(ok, false)
+  assert.equal(requests.length, 1)
+  assert.match(internal.store.get().actionError, /暂停失败：内核未就绪/)
+  assert.equal(Object.keys(internal.store.get().pending).length, 0)
+})
+
+test('控制操作：防止重复提交并立即合并任务状态', async () => {
+  const requests = []
+  let releaseControl
+  const controlGate = new Promise((resolve) => { releaseControl = resolve })
+  const fetchMock = async (url, options) => {
+    requests.push({ url, options })
+    if (url === '/chunk-download/control') {
+      await controlGate
+      return { ok: true, json: async () => ({ ok: true, task: { id: 'dl_1', status: 'paused' } }) }
+    }
+    return { ok: true, json: async () => ({ ok: true, tasks: [{ id: 'dl_1', status: 'paused' }], summary: { paused: 1 } }) }
+  }
+  const mod = await loadClientModule({ fetch: fetchMock, AbortSignal })
+  const internal = mod.factory(() => fakeReact()).__internal
+  internal.store.set({ data: { tasks: [{ id: 'dl_1', status: 'downloading' }], summary: { downloading: 1 } }, pending: {}, actionError: null })
+
+  const first = internal.control('pause', 'dl_1')
+  assert.equal(internal.isPending(internal.store.get(), 'pause', 'dl_1'), true)
+  assert.equal(await internal.control('pause', 'dl_1'), false, '同一任务同一操作执行中不得重复提交')
+  assert.equal(requests.length, 1)
+  releaseControl()
+  assert.equal(await first, true)
+  assert.equal(internal.store.get().data.tasks[0].status, 'paused')
+  assert.equal(Object.keys(internal.store.get().pending).length, 0)
+})
+
+test('移除记录：明确保留文件，成功后立即从列表移除', async () => {
+  const requests = []
+  const fetchMock = async (url, options) => {
+    requests.push({ url, options })
+    if (url === '/chunk-download/control') return { ok: true, json: async () => ({ ok: true, removed: true, id: 'dl_2' }) }
+    return { ok: true, json: async () => ({ ok: true, tasks: [], summary: {} }) }
+  }
+  const mod = await loadClientModule({ fetch: fetchMock, AbortSignal })
+  const internal = mod.factory(() => fakeReact()).__internal
+  internal.store.set({ data: { tasks: [{ id: 'dl_2', status: 'completed' }], summary: { completed: 1 } }, pending: {}, actionError: null })
+
+  assert.equal(await internal.control('remove', 'dl_2', { deleteFile: false }), true)
+  const body = JSON.parse(requests[0].options.body)
+  assert.equal(body.deleteFile, false, 'UI 移除记录不得删除用户文件')
+  assert.deepEqual(internal.store.get().data.tasks, [])
 })

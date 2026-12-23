@@ -77,7 +77,7 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- 状态仓库
     function createStore() {
-      let state = { data: null, error: null, open: false, panelHost: null, notices: [] }
+      let state = { data: null, error: null, actionError: null, pending: {}, open: false, panelHost: null, notices: [] }
       const listeners = new Set()
       return {
         get: () => state,
@@ -173,16 +173,50 @@ window.__ModuleLoader__.load({
         }
       }, [])
     }
-    async function control(action, id) {
+    const ACTION_TEXT = { pause: '暂停', resume: '恢复', retry: '重试', cancel: '取消', remove: '移除', export: '导出', clear: '清理', pauseAll: '全部暂停', resumeAll: '全部恢复' }
+    function pendingKey(action, id) { return id ? `${action}:${id}` : action }
+    function isPending(s, action, id) { return Boolean((s.pending || {})[pendingKey(action, id)]) }
+    function patchPending(key, value) {
+      const pending = { ...(store.get().pending || {}) }
+      if (value) pending[key] = true
+      else delete pending[key]
+      store.set({ pending })
+    }
+    function applyControlPayload(payload, action, id) {
+      const current = store.get().data
+      if (Array.isArray(payload.tasks)) {
+        store.set({ data: { ...(current || {}), tasks: payload.tasks, summary: payload.summary || (current && current.summary) || {} } })
+      } else if (payload.task && current && Array.isArray(current.tasks)) {
+        const tasks = current.tasks.map((task) => task.id === payload.task.id ? { ...task, ...payload.task } : task)
+        store.set({ data: { ...current, tasks } })
+      } else if (action === 'remove' && current && Array.isArray(current.tasks)) {
+        store.set({ data: { ...current, tasks: current.tasks.filter((task) => task.id !== id) } })
+      }
+    }
+    async function control(action, id, extra = {}) {
+      const key = pendingKey(action, id)
+      if (isPending(store.get(), action, id)) return false
+      patchPending(key, true)
+      store.set({ actionError: null })
       try {
-        await fetch(API_CONTROL, {
+        const res = await fetch(API_CONTROL, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ id, action }),
-          signal: AbortSignal.timeout(8000),
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ id, action, ...extra }),
+          signal: AbortSignal.timeout(action === 'export' ? 120000 : 60000),
         })
+        const payload = await res.json().catch(() => ({}))
+        if (!res.ok || payload.ok === false) throw new Error(payload.error || `HTTP ${res.status}`)
+        applyControlPayload(payload, action, id)
         await loadOnce()
-      } catch {}
+        return true
+      } catch (error) {
+        const reason = error && error.message ? error.message : String(error)
+        store.set({ actionError: `${ACTION_TEXT[action] || '操作'}失败：${reason}` })
+        return false
+      } finally {
+        patchPending(key, false)
+      }
     }
     async function uiLog(message) {
       try {
@@ -350,8 +384,13 @@ window.__ModuleLoader__.load({
     }
 
     function TaskItem({ task }) {
+      const s = useStore()
+      const [confirmAction, setConfirmAction] = React.useState(null)
       const ratio = ratioOf(task)
       const running = task.status === 'downloading'
+      const terminal = task.status === 'completed' || task.status === 'failed' || task.status === 'canceled'
+      const batchBusy = ['pauseAll', 'resumeAll', 'clear'].some((action) => isPending(s, action))
+      const busy = batchBusy || ['pause', 'resume', 'retry', 'cancel', 'remove', 'export'].some((action) => isPending(s, action, task.id))
       const meta = []
       if (task.total > 0) meta.push(`${fmtBytes(task.downloaded)} / ${fmtBytes(task.total)}`)
       else meta.push(fmtBytes(task.downloaded))
@@ -360,47 +399,99 @@ window.__ModuleLoader__.load({
         const eta = fmtEta(task.etaSeconds)
         if (eta) meta.push(`剩余 ${eta}`)
       } else if (task.status === 'failed' && task.error) {
-        meta.push(String(task.error).slice(0, 60))
+        meta.push(String(task.error).slice(0, 100))
       } else if (task.status === 'completed' && task.verification) {
         meta.push(task.verification.ok ? '校验通过' : '校验失败')
       }
+      if (task.exportedPath) meta.push('已导出')
       if (task.protocol && !['http', 'https'].includes(task.protocol)) meta.push(task.protocol)
-      return h('div', { className: 'cdl-item' },
+      React.useEffect(() => {
+        if (!confirmAction) return undefined
+        const timer = setTimeout(() => setConfirmAction(null), 5000)
+        return () => clearTimeout(timer)
+      }, [confirmAction])
+      const run = async (action, extra = {}) => {
+        const ok = await control(action, task.id, extra)
+        if (ok) setConfirmAction(null)
+      }
+      const name = task.filename || task.url
+      const progressLabel = task.total > 0 || task.status === 'completed' ? Math.round(ratio * 100) : undefined
+      return h('div', { className: 'cdl-item' + (busy ? ' cdl-item--busy' : ''), 'aria-busy': busy },
         h('div', { className: 'cdl-item-top' },
           h('span', { className: 'cdl-dot', style: { background: accentOf(task.status) } }),
-          h('span', { className: 'cdl-name', title: task.path || task.url }, task.filename || task.url),
+          h('span', { className: 'cdl-name', title: task.path || task.url }, name),
           h('div', { className: 'cdl-item-actions' },
             running
-              ? h('button', { type: 'button', className: 'cdl-iconbtn', title: '暂停', 'aria-label': '暂停', onClick: () => control('pause', task.id) }, h(IconPause, { size: 14 }))
-              : (task.status === 'paused' || task.status === 'failed')
-                ? h('button', { type: 'button', className: 'cdl-iconbtn', title: '继续', 'aria-label': '继续', onClick: () => control('resume', task.id) }, h(IconPlay, { size: 14 }))
+              ? h('button', { type: 'button', className: 'cdl-iconbtn', title: busy ? '正在处理…' : '暂停', 'aria-label': `暂停 ${name}`, disabled: busy, onClick: () => run('pause') }, h(IconPause, { size: 14 }))
+              : task.status === 'paused'
+                ? h('button', { type: 'button', className: 'cdl-iconbtn', title: busy ? '正在处理…' : '继续', 'aria-label': `继续 ${name}`, disabled: busy, onClick: () => run('resume') }, h(IconPlay, { size: 14 }))
                 : null,
             (task.status === 'failed' || task.status === 'canceled')
-              ? h('button', { type: 'button', className: 'cdl-iconbtn', title: '重试', 'aria-label': '重试', onClick: () => control('retry', task.id) }, h(IconRetry, { size: 14 }))
+              ? h('button', { type: 'button', className: 'cdl-iconbtn', title: busy ? '正在处理…' : '重试', 'aria-label': `重试 ${name}`, disabled: busy, onClick: () => run('retry') }, h(IconRetry, { size: 14 }))
               : null,
             task.status === 'completed' && !task.exportedPath
-              ? h('button', { type: 'button', className: 'cdl-iconbtn', title: '导出到手机 Download', 'aria-label': '导出到手机', onClick: () => control('export', task.id) }, h(IconDownload, { size: 13 }))
+              ? h('button', { type: 'button', className: 'cdl-iconbtn', title: busy ? '正在导出…' : '导出到手机 Download', 'aria-label': `导出 ${name}`, disabled: busy, onClick: () => run('export') }, h(IconDownload, { size: 13 }))
               : null,
             (task.status === 'downloading' || task.status === 'queued' || task.status === 'paused')
-              ? h('button', { type: 'button', className: 'cdl-iconbtn', title: '取消', 'aria-label': '取消', onClick: () => control('cancel', task.id) }, h(IconClose, { size: 14 }))
+              ? h('button', { type: 'button', className: 'cdl-iconbtn cdl-iconbtn--danger', title: '取消任务', 'aria-label': `取消 ${name}`, disabled: busy, onClick: () => setConfirmAction('cancel') }, h(IconClose, { size: 14 }))
+              : null,
+            terminal
+              ? h('button', { type: 'button', className: 'cdl-iconbtn cdl-iconbtn--danger', title: '从列表移除（保留文件）', 'aria-label': `移除记录 ${name}`, disabled: busy, onClick: () => setConfirmAction('remove') }, h(IconClose, { size: 14 }))
               : null)),
         h('div', { className: 'cdl-item-meta' },
+          h('span', { className: 'cdl-status', style: { color: accentOf(task.status) } }, STATUS_TEXT[task.status] || task.status),
+          h('span', { className: 'cdl-sep' }, '·'),
           h('span', null, pctText(task)),
-          meta.map((text, index) => h(React.Fragment, { key: index }, h('span', { className: 'cdl-sep' }, '·'), h('span', null, text)))),
-        h('div', { className: 'cdl-bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(ratio * 100) },
-          h('i', { style: { width: `${ratio * 100}%`, background: accentOf(task.status) } })))
+          meta.map((text, index) => h(React.Fragment, { key: index }, h('span', { className: 'cdl-sep' }, '·'), h('span', { title: text }, text)))),
+        confirmAction
+          ? h('div', { className: 'cdl-confirm', role: 'alert' },
+              h('span', null, confirmAction === 'cancel' ? '确认取消？未完成的临时分片会被清理。' : '从列表移除这条记录？已下载文件会保留。'),
+              h('div', { className: 'cdl-confirm-actions' },
+                h('button', { type: 'button', className: 'cdl-textbtn', disabled: busy, onClick: () => setConfirmAction(null) }, '返回'),
+                h('button', { type: 'button', className: 'cdl-textbtn cdl-textbtn--danger', disabled: busy, onClick: () => run(confirmAction, confirmAction === 'remove' ? { deleteFile: false } : {}) }, busy ? '处理中…' : confirmAction === 'cancel' ? '确认取消' : '确认移除')))
+          : null,
+        h('div', {
+          className: 'cdl-bar' + (running && !(task.total > 0) ? ' cdl-bar--indeterminate' : ''), role: 'progressbar',
+          'aria-label': `${name} 下载进度`, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': progressLabel,
+          'aria-valuetext': progressLabel === undefined ? `已下载 ${fmtBytes(task.downloaded)}` : `${progressLabel}%`,
+        }, h('i', { style: { width: `${ratio * 100}%`, background: accentOf(task.status) } })))
+    }
+
+    const FILTERS = [
+      { id: 'all', label: '全部' },
+      { id: 'active', label: '进行中' },
+      { id: 'done', label: '已结束' },
+    ]
+    function filterTasks(tasks, filter) {
+      if (filter === 'active') return tasks.filter((task) => Boolean(ACTIVE[task.status]))
+      if (filter === 'done') return tasks.filter((task) => task.status === 'completed' || task.status === 'failed' || task.status === 'canceled')
+      return tasks
     }
 
     function Panel() {
       const s = useStore()
+      const [filter, setFilter] = React.useState('all')
       const tasks = ((s.data && Array.isArray(s.data.tasks)) ? s.data.tasks : []).slice()
+      const close = () => store.set({ open: false, panelHost: null, actionError: null })
       React.useEffect(() => {
-        const onKey = (event) => { if (event.key === 'Escape') store.set({ open: false }) }
+        const onKey = (event) => { if (event.key === 'Escape') close() }
         if (typeof window !== 'undefined') window.addEventListener('keydown', onKey)
-        return () => { if (typeof window !== 'undefined') window.removeEventListener('keydown', onKey) }
+        const previousOverflow = typeof document !== 'undefined' ? document.body.style.overflow : ''
+        if (typeof document !== 'undefined') document.body.style.overflow = 'hidden'
+        return () => {
+          if (typeof window !== 'undefined') window.removeEventListener('keydown', onKey)
+          if (typeof document !== 'undefined') document.body.style.overflow = previousOverflow
+        }
       }, [])
-      const sorted = tasks.sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9))
-      const running = tasks.filter((t) => t.status === 'downloading' || t.status === 'queued').length
+      const sorted = filterTasks(tasks, filter).sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9))
+      const pausable = tasks.filter((t) => t.status === 'downloading' || t.status === 'queued').length
+      const resumable = tasks.filter((t) => t.status === 'paused' || t.status === 'failed').length
+      const clearable = tasks.filter((t) => t.status === 'completed' || t.status === 'failed' || t.status === 'canceled').length
+      const batchBusy = ['pauseAll', 'resumeAll', 'clear'].some((action) => isPending(s, action))
+      const active = tasks.filter((t) => Boolean(ACTIVE[t.status])).length
+      const done = clearable
+      const filterCount = (id) => id === 'active' ? active : id === 'done' ? done : tasks.length
+      const emptyText = filter === 'active' ? '当前没有进行中的任务' : filter === 'done' ? '暂无已结束的任务' : '暂无下载任务'
       const agg = aggregate(tasks)
       const summaryRow = agg.count > 0
         ? h('div', { className: 'cdl-summary' },
@@ -414,22 +505,45 @@ window.__ModuleLoader__.load({
               agg.unknown > 0 ? ` · ${agg.unknown} 个大小未知` : ''))
         : null
       return h('div', { className: 'cdl-scope' },
-        h('div', { className: 'cdl-mask', onClick: () => store.set({ open: false }) }),
-        h('div', { className: 'cdl-panel', role: 'dialog', 'aria-label': '下载任务' },
+        h('div', { className: 'cdl-mask', onClick: close }),
+        h('div', { className: 'cdl-panel', role: 'dialog', 'aria-modal': true, 'aria-label': '下载任务' },
           h('div', { className: 'cdl-panel-head' },
             h(IconDownload, { size: 15 }),
             h('span', { className: 'cdl-panel-title' }, '下载'),
             h('span', { className: 'cdl-panel-count' }, `${tasks.length}`),
-            h('div', { className: 'cdl-panel-head-actions' },
-              running > 0
-                ? h('button', { type: 'button', className: 'cdl-textbtn', onClick: () => control('pauseAll') }, '全部暂停')
-                : h('button', { type: 'button', className: 'cdl-textbtn', onClick: () => control('resumeAll') }, '全部恢复'),
-              h('button', { type: 'button', className: 'cdl-textbtn', onClick: () => control('clear') }, '清理已完成'),
-              h('button', { type: 'button', className: 'cdl-iconbtn', title: '关闭', 'aria-label': '关闭', onClick: () => store.set({ open: false }) }, h(IconClose, { size: 14 })))),
+            h('button', { type: 'button', className: 'cdl-iconbtn cdl-panel-close', title: '关闭（Esc）', 'aria-label': '关闭下载面板', autoFocus: true, onClick: close }, h(IconClose, { size: 14 }))),
+          h('div', { className: 'cdl-panel-tools' },
+            h('div', { className: 'cdl-filters', 'aria-label': '筛选下载任务' },
+              FILTERS.map((item) => h('button', {
+                key: item.id, type: 'button', className: 'cdl-filter' + (filter === item.id ? ' cdl-filter--active' : ''),
+                'aria-pressed': filter === item.id, onClick: () => setFilter(item.id),
+              }, `${item.label} ${filterCount(item.id)}`))),
+            h('div', { className: 'cdl-batch-actions' },
+              pausable > 0
+                ? h('button', { type: 'button', className: 'cdl-textbtn', disabled: batchBusy, onClick: () => control('pauseAll') }, isPending(s, 'pauseAll') ? '暂停中…' : '全部暂停')
+                : null,
+              resumable > 0
+                ? h('button', { type: 'button', className: 'cdl-textbtn', disabled: batchBusy, onClick: () => control('resumeAll') }, isPending(s, 'resumeAll') ? '恢复中…' : '全部恢复')
+                : null,
+              clearable > 0
+                ? h('button', { type: 'button', className: 'cdl-textbtn', disabled: batchBusy, onClick: () => control('clear') }, isPending(s, 'clear') ? '清理中…' : '清理已结束')
+                : null)),
           summaryRow,
+          s.actionError
+            ? h('div', { className: 'cdl-banner cdl-banner--error', role: 'alert' },
+                h('span', null, s.actionError),
+                h('button', { type: 'button', className: 'cdl-iconbtn', title: '关闭错误提示', 'aria-label': '关闭错误提示', onClick: () => store.set({ actionError: null }) }, h(IconClose, { size: 12 })))
+            : null,
+          s.error
+            ? h('div', { className: 'cdl-banner', role: 'status' },
+                h('span', null, tasks.length > 0 ? `刷新失败，当前显示上次结果（${s.error}）` : `暂时无法获取任务（${s.error}）`),
+                h('button', { type: 'button', className: 'cdl-textbtn', onClick: () => loadOnce() }, '重试'))
+            : null,
           h('div', { className: 'cdl-list' },
             sorted.length === 0
-              ? h('div', { className: 'cdl-empty' }, h('span', { className: 'cdl-empty-icon' }, h(IconCheck, { size: 22 })), '暂无下载任务')
+              ? h('div', { className: 'cdl-empty' },
+                  h('span', { className: 'cdl-empty-icon' }, h(IconCheck, { size: 22 })),
+                  !s.data && !s.error ? '正在加载任务…' : emptyText)
               : sorted.map((task) => h(TaskItem, { key: task.id || task.url, task })))))
     }
 
@@ -480,34 +594,56 @@ window.__ModuleLoader__.load({
 .cdl-mask { position: fixed; inset: 0; z-index: 70; background: var(--dsw-alias-bg-mask-1, rgba(0,0,0,.25)); }
 .cdl-panel { position: fixed; z-index: 71; left: 50%; top: 56px; transform: translateX(-50%); width: min(460px, calc(100vw - 24px)); max-height: min(70vh, 620px); display: flex; flex-direction: column; border-radius: 14px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-overlay); box-shadow: 0 18px 48px rgba(0,0,0,.24); overflow: hidden; }
 @media (max-width: 520px) { .cdl-panel { top: 10px; width: calc(100vw - 16px); max-height: 76vh; } }
-.cdl-panel-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-primary); }
+.cdl-panel-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 10px; color: var(--dsw-alias-label-primary); }
 .cdl-panel-title { font-weight: 600; font-size: 14px; }
 .cdl-panel-count { font-size: 12px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); border-radius: 999px; padding: 1px 8px; font-variant-numeric: tabular-nums; }
-.cdl-panel-head-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; }
-.cdl-textbtn { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 12px; padding: 4px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.cdl-panel-close { margin-left: auto; }
+.cdl-panel-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.cdl-filters { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }
+.cdl-filter { min-height: 26px; padding: 3px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+.cdl-filter:hover { color: var(--dsw-alias-label-primary); }
+.cdl-filter--active { background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.cdl-batch-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+.cdl-textbtn { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 12px; padding: 5px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
 .cdl-textbtn:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
-.cdl-iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; flex: none; }
+.cdl-textbtn--danger { color: var(--dsw-alias-state-error-primary); }
+.cdl-iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; flex: none; }
 .cdl-iconbtn:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
-.cdl-list { overflow: auto; padding: 4px 0; }
+.cdl-iconbtn--danger:hover { color: var(--dsw-alias-state-error-primary); }
+.cdl-textbtn:disabled, .cdl-iconbtn:disabled { opacity: .45; cursor: wait; }
+.cdl-filter:focus-visible, .cdl-textbtn:focus-visible, .cdl-iconbtn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.cdl-banner { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.cdl-banner > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cdl-banner--error { color: var(--dsw-alias-state-error-primary); }
+.cdl-list { overflow: auto; padding: 4px 0; overscroll-behavior: contain; }
 .cdl-summary { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); font-size: 12px; color: var(--dsw-alias-label-secondary); flex-wrap: wrap; }
 .cdl-summary-label { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .cdl-summary-bar { position: relative; flex: 1; min-width: 80px; height: 6px; border-radius: 999px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
 .cdl-summary-bar > i { display: block; height: 100%; border-radius: 999px; background: var(--dsw-alias-brand-primary); transition: width 300ms ease; }
 .cdl-summary-pct { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .cdl-summary-meta { font-variant-numeric: tabular-nums; }
-.cdl-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 0; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.cdl-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 12px; color: var(--dsw-alias-label-secondary); font-size: 12px; text-align: center; }
 .cdl-empty-icon { color: var(--dsw-alias-label-secondary); opacity: .6; }
 .cdl-item { padding: 10px 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .cdl-item:last-child { border-bottom: 0; }
+.cdl-item--busy { opacity: .72; }
 .cdl-item-top { display: flex; align-items: center; gap: 8px; }
 .cdl-dot { width: 8px; height: 8px; border-radius: 999px; flex: none; }
 .cdl-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.cdl-item-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.cdl-item-actions { display: flex; align-items: center; gap: 0; flex: none; }
 .cdl-item-meta { display: flex; align-items: center; gap: 6px; margin: 4px 0 6px 16px; font-size: 11.5px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; flex-wrap: wrap; }
+.cdl-item-meta > span:not(.cdl-sep) { min-width: 0; overflow-wrap: anywhere; }
+.cdl-status { font-weight: 500; }
 .cdl-sep { opacity: .5; }
+.cdl-confirm { display: flex; align-items: center; gap: 8px; margin: 7px 0 8px 16px; padding: 7px 9px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 11.5px; }
+.cdl-confirm > span { flex: 1; min-width: 0; }
+.cdl-confirm-actions { display: flex; align-items: center; flex: none; }
 .cdl-bar { display: block; height: 6px; margin-left: 16px; border-radius: 999px; background: var(--dsw-alias-bg-layer-2); overflow: hidden; }
 .cdl-bar > i { display: block; height: 100%; border-radius: 999px; transition: width 300ms ease; }
-@media (prefers-reduced-motion: reduce) { .cdl-tbar--running .cdl-tbar-bar > i, .cdl-toast { animation: none; } .cdl-bar > i, .cdl-bar > i, .cdl-tbar-bar > i { transition: none; } }
+.cdl-bar--indeterminate > i { width: 35% !important; animation: cdl-indeterminate 1.4s ease-in-out infinite; }
+@keyframes cdl-indeterminate { 0% { transform: translateX(-110%); } 100% { transform: translateX(310%); } }
+@media (max-width: 620px) { .cdl-panel-tools { align-items: stretch; flex-direction: column; } .cdl-filters { align-self: flex-start; } .cdl-batch-actions { justify-content: flex-start; flex-wrap: wrap; } .cdl-confirm { align-items: flex-start; flex-direction: column; } .cdl-confirm-actions { align-self: flex-end; } .cdl-iconbtn { width: 34px; height: 34px; } }
+@media (prefers-reduced-motion: reduce) { .cdl-tbar--running .cdl-tbar-bar > i, .cdl-toast, .cdl-bar--indeterminate > i { animation: none; } .cdl-bar > i, .cdl-tbar-bar > i { transition: none; } }
 `
 
     // ---------------------------------------------------------------- 注册
@@ -554,7 +690,7 @@ window.__ModuleLoader__.load({
 
     exports.inject = ['slots']
     exports.apply = apply
-    exports.__internal = { fmtBytes, fmtSpeed, fmtEta, ratioOf, pctText, store, collectNotices }
+    exports.__internal = { fmtBytes, fmtSpeed, fmtEta, ratioOf, pctText, store, collectNotices, control, filterTasks, isPending, pendingKey }
     return module.exports
   },
 })
