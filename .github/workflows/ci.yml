@@ -76,7 +76,7 @@ jobs:
   # （"The job was not acquired by Runner of type hosted"），并不会执行任何步骤。
   # 为避免 main 长期显示失败，macOS 默认只在手动触发并勾选 macos 时运行；容量恢复后把它并回上面的矩阵即可。
   macos:
-    name: node ${{ matrix.node }} · ${{ matrix.os }}
+    name: node 22 · macos-15
     if: github.event_name == 'workflow_dispatch' && inputs.macos
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
