@@ -471,14 +471,19 @@ export function apply(ctx, config = {}) {
 
   function withinRoots(target, roots = allowedDirRoots) {
     const resolved = path.resolve(String(target))
+    // 解析符号链接后的真实路径（目标文件尚不存在时，解析其父目录再拼回文件名；
+    // 这样既能识别白名单内指向外部的符号链接，也不会被 macOS /var → /private/var 这类系统目录链接误伤）。
     let real = resolved
-    try { real = fs.realpathSync(resolved) } catch {}
+    try {
+      real = fs.realpathSync(resolved)
+    } catch {
+      try { real = path.join(fs.realpathSync(path.dirname(resolved)), path.basename(resolved)) } catch {}
+    }
     return roots.some((root) => {
       let r = path.resolve(root)
       try { r = fs.realpathSync(r) } catch {}
       const inside = (p) => p === r || p.startsWith(r + path.sep)
-      // 词法路径和 realpath 都必须在白名单内：防止白名单内的符号链接指向外部目录。
-      return inside(resolved) && inside(real)
+      return inside(real)
     })
   }
 

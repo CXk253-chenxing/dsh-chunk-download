@@ -6,7 +6,7 @@
 
 安全加固 + 文档测试数据更新（依据 2026-12-20 第三方复核报告）：
 
-- **二次审查修复（2026-12-23 内容更新，版本仍为 0.5.6）**：默认内核下载源改为 `tts-kernel` 新仓库（不再依赖旧名 301 跳转）；`withinRoots` 改为词法路径与 realpath **都**必须在白名单内（堵住白名单内符号链接指向外部的绕过）；插件启动 `serve` 时显式传 `--dir` 和 `--allow-dir`（传入 `allowedDirRoots`），使内核 `setdir` / DefaultDir / 未指定 `dir` 的任务也受目录白名单约束（可用 `passAllowDir: false` 兼容不支持该参数的外部旧内核）；内置内核同步支持 `--allow-dir`、PDEATHSIG 微窗口检查与 Windows 保留名清洗。
+- **二次审查修复（2026-12-23 内容更新，版本仍为 0.5.6）**：默认内核下载源改为 `tts-kernel` 新仓库（不再依赖旧名 301 跳转）；`withinRoots` 统一按 **realpath**（目标不存在时解析父目录）与白名单 realpath 比较（堵住白名单内符号链接指向外部的绕过，同时不误伤 macOS `/var` 等系统目录链接）；插件启动 `serve` 时显式传 `--dir` 和 `--allow-dir`（传入 `allowedDirRoots`），使内核 `setdir` / DefaultDir / 未指定 `dir` 的任务也受目录白名单约束（可用 `passAllowDir: false` 兼容不支持该参数的外部旧内核）；内置内核同步支持 `--allow-dir`、PDEATHSIG 微窗口检查与 Windows 保留名清洗。
 - **退出/更新稳定性修复（2026-12-22 内容更新，版本仍为 0.5.6）**：插件卸载/更新时如果内核仍在下载/校验，dispose 之后仍可能启动内核子进程，残留子进程会拖住旧 Web/容器退出。现在 dispose 会中止进行中的请求、不再启动内核，并等待内核子进程退出（SIGTERM → SIGKILL 兜底）；另加进程 exit 钩子；自带内核升级为带 `PR_SET_PDEATHSIG` 的 0.5.5 构建（父进程被强杀时内核随之退出）。
 
 - **S1 文件名路径遍历**：`filename`/`name` 只接受纯文件名，拒绝 `/`、`\`、`..`（内核 `Add` 同样校验，`reserveName`/BT/Metalink 名称统一清洗）。
