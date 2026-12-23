@@ -477,7 +477,18 @@ export function apply(ctx, config = {}) {
     try {
       real = fs.realpathSync(resolved)
     } catch {
-      try { real = path.join(fs.realpathSync(path.dirname(resolved)), path.basename(resolved)) } catch {}
+      // 目标目录尚未创建：向上找最近存在的祖先目录解析 realpath（兼容 macOS /var → /private/var），再拼回剩余路径。
+      let cur = path.dirname(resolved)
+      const tail = [path.basename(resolved)]
+      while (cur !== path.dirname(cur)) {
+        try {
+          real = path.join(fs.realpathSync(cur), ...tail)
+          break
+        } catch {
+          tail.unshift(path.basename(cur))
+          cur = path.dirname(cur)
+        }
+      }
     }
     return roots.some((root) => {
       let r = path.resolve(root)
