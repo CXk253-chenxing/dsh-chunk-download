@@ -4,6 +4,13 @@ on:
   push:
     branches: [main, master]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: '同时运行 macOS 作业（GitHub 托管 macOS runner 容量受限，排队约 15 分钟未分配到机器会被平台取消）'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   test:
@@ -16,9 +23,8 @@ jobs:
           - { os: ubuntu-latest, node: 20 }
           - { os: ubuntu-latest, node: 22 }
           - { os: ubuntu-latest, node: 24 }
-          - { os: macos-15-intel, node: 22 }
           - { os: windows-latest, node: 22 }
-    steps:
+    steps: &test-steps
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
@@ -65,3 +71,18 @@ jobs:
           # 3) 测试（本地 HTTP 服务器；额外用到的只有上面两个二进制）与 bench
           node --test test/plugin.test.mjs test/kernel.test.mjs test/client.test.mjs test/render.test.mjs
           node bench/speedup.mjs 2
+
+  # GitHub 托管 macOS runner 近期容量受限：排队约 15 分钟仍未分配到机器时，作业会被平台取消
+  # （"The job was not acquired by Runner of type hosted"），并不会执行任何步骤。
+  # 为避免 main 长期显示失败，macOS 默认只在手动触发并勾选 macos 时运行；容量恢复后把它并回上面的矩阵即可。
+  macos:
+    name: node ${{ matrix.node }} · ${{ matrix.os }}
+    if: github.event_name == 'workflow_dispatch' && inputs.macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, node: 22 }
+    steps: *test-steps
