@@ -8,6 +8,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
+import os from 'node:os'
 import { createHash } from 'node:crypto'
 
 import { apply, name as pluginName, inject } from '../index.js'
@@ -383,6 +384,18 @@ test('安全：文件名路径遍历 / 目录白名单 / 危险请求头 / 越�
     await assert.rejects(download.execute({ url: server.url, headers: { 'X-Test': 'a\r\nInjected: 1' } }), /请求头值不合法/)
     // S2 verify 越界（白名单外）→ 拒绝；白名单内可用
     await assert.rejects(verify.execute({ path: '/etc/shadow' }), /路径不在允许范围/)
+    // 白名单内的符号链接指向白名单外 → withinRoots 必须拒绝（不能只看词法路径）
+    const outsideDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'outside-dir-'))
+    const outsideFile = path.join(outsideDir, 'secret.bin')
+    await fsp.writeFile(outsideFile, payload)
+    const link = path.join(outDir, 'escape-link.bin')
+    await fsp.symlink(outsideFile, link)
+    try {
+      await assert.rejects(verify.execute({ path: link }), /路径不在允许范围/, '指向外部的符号链接应被拒绝')
+      await assert.rejects(download.execute({ url: server.url, dir: path.join(outDir, '..', path.basename(outsideDir)), filename: 'x.bin' }), /目录不在允许范围/)
+    } finally {
+      await fsp.rm(outsideDir, { recursive: true, force: true })
+    }
     const okVerify = await verify.execute({ path: path.join(outDir, 'ok.bin'), checksum: `sha256:${sha256(payload)}` })
     assert.equal(okVerify.ok, true)
     // S2b probe file:// → ok=false（不再误报 ok）

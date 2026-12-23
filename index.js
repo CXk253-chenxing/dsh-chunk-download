@@ -180,13 +180,20 @@ export function apply(ctx, config = {}) {
   }
 
   const rustTool = resolveRustTool(options.rustTool)
-  const serveArgs = []
+  const serveArgs = ['--dir', path.resolve(options.dir)]
   if (options.maxConcurrentTasks > 0) serveArgs.push('--max-concurrent', String(options.maxConcurrentTasks))
   if (options.hostLimit > 0) serveArgs.push('--host-limit', String(options.hostLimit))
   if (options.speedLimit > 0) serveArgs.push('--global-rate', String(options.speedLimit))
   if (options.autoResume) serveArgs.push('--resume')
   for (const prefix of options.mirrorPrefixes) serveArgs.push('--mirror-prefix', prefix)
   for (const host of options.overseasHosts) serveArgs.push('--overseas-host', host)
+  // 把插件的目录白名单传给内核 serve（--allow-dir），限制内核 setdir、DefaultDir 与未指定 options.dir 的 add。
+  // 若显式指定外部自编译的极旧内核不支持 --allow-dir，可用配置 passAllowDir: false 关闭（默认开启）。
+  if (config.passAllowDir !== false) {
+    for (const root of (options.allowedDirRoots.length ? options.allowedDirRoots : [options.dir])) {
+      serveArgs.push('--allow-dir', path.resolve(root))
+    }
+  }
 
   /** 运行期状态（内核事件/列表的缓存 + 插件级隐藏/导出记录）。 */
   const state = {
@@ -470,7 +477,8 @@ export function apply(ctx, config = {}) {
       let r = path.resolve(root)
       try { r = fs.realpathSync(r) } catch {}
       const inside = (p) => p === r || p.startsWith(r + path.sep)
-      return inside(resolved) || inside(real)
+      // 词法路径和 realpath 都必须在白名单内：防止白名单内的符号链接指向外部目录。
+      return inside(resolved) && inside(real)
     })
   }
 

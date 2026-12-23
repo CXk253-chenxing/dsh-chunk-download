@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { ensureKernelBinary, kernelAssetName, kernelCachePath, platformKey, DEFAULT_KERNEL_VERSION } from '../lib/kernel.js'
+import { ensureKernelBinary, DEFAULT_KERNEL_DOWNLOAD_BASE, kernelAssetName, kernelCachePath, platformKey, DEFAULT_KERNEL_VERSION } from '../lib/kernel.js'
 import { makePayload, makeTempDir, startFileServer } from './helpers.mjs'
 
 test('ensureKernelBinary：本地没有 → 从 Release 下载 → 缓存复用', async () => {
@@ -108,6 +108,7 @@ test('ensureKernelBinary：默认按 kernelVersion pin 下载（releases/downloa
     const res = await ensureKernelBinary({ config: { kernelVersion: 'v9.9.9' }, stateDir, fetchImpl, localResolver: () => '' })
     assert.equal(res.source, 'download')
     assert.ok(seen.includes('/releases/download/v9.9.9/'), `应走 pin 的 tag URL：${seen}`)
+    assert.ok(DEFAULT_KERNEL_DOWNLOAD_BASE.startsWith('https://github.com/CXk253-chenxing/tts-kernel/'), `默认下载源应指向新仓库 tts-kernel：${DEFAULT_KERNEL_DOWNLOAD_BASE}`)
     assert.ok(seen.endsWith(kernelAssetName()), `资产名应匹配平台：${seen}`)
 
     // kernelVersion='' → 跟 latest
