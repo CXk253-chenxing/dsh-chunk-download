@@ -469,30 +469,28 @@ export function apply(ctx, config = {}) {
   // ---------------- 安全校验（目录白名单 / 文件名 / 请求头） ----------------
   const allowedDirRoots = (options.allowedDirRoots.length ? options.allowedDirRoots : [options.dir]).map((p) => path.resolve(p))
 
-  function withinRoots(target, roots = allowedDirRoots) {
-    const resolved = path.resolve(String(target))
-    // 解析符号链接后的真实路径（目标文件尚不存在时，解析其父目录再拼回文件名；
-    // 这样既能识别白名单内指向外部的符号链接，也不会被 macOS /var → /private/var 这类系统目录链接误伤）。
-    let real = resolved
-    try {
-      real = fs.realpathSync(resolved)
-    } catch {
-      // 目标目录尚未创建：向上找最近存在的祖先目录解析 realpath（兼容 macOS /var → /private/var），再拼回剩余路径。
-      let cur = path.dirname(resolved)
-      const tail = [path.basename(resolved)]
-      while (cur !== path.dirname(cur)) {
-        try {
-          real = path.join(fs.realpathSync(cur), ...tail)
-          break
-        } catch {
-          tail.unshift(path.basename(cur))
-          cur = path.dirname(cur)
-        }
+  function existsDirOrFile(p) {
+    try { fs.accessSync(p); return true } catch { return false }
+  }
+  function resolveWithAncestorRealpath(p) {
+    let cur = path.dirname(p)
+    const tail = [path.basename(p)]
+    while (cur !== path.dirname(cur)) {
+      try { return path.join(fs.realpathSync(cur), ...tail) } catch {
+        tail.unshift(path.basename(cur))
+        cur = path.dirname(cur)
       }
     }
+    return p
+  }
+
+  function withinRoots(target, roots = allowedDirRoots) {
+    const resolved = path.resolve(String(target))
+    // 统一按 realpath 判断：既阻止白名单内符号链接逃逸，又兼容 macOS /var → /private/var。
+    const real = existsDirOrFile(resolved) ? (() => { try { return fs.realpathSync(resolved) } catch { return resolveWithAncestorRealpath(resolved) } })() : resolveWithAncestorRealpath(resolved)
     return roots.some((root) => {
       let r = path.resolve(root)
-      try { r = fs.realpathSync(r) } catch {}
+      try { r = fs.realpathSync(r) } catch { r = resolveWithAncestorRealpath(r) }
       const inside = (p) => p === r || p.startsWith(r + path.sep)
       return inside(real)
     })
