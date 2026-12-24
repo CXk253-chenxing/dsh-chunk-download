@@ -83,7 +83,14 @@ window.__ModuleLoader__.load({
         get: () => state,
         set(patch) {
           state = Object.assign({}, state, patch)
-          listeners.forEach((fn) => { try { fn() } catch {} })
+          listeners.forEach((fn) => {
+            try {
+              fn()
+            } catch (error) {
+              // 单个订阅者异常不能影响其它订阅者，记到客户端自检日志
+              uiLog('store listener failed: ' + describeError(error))
+            }
+          })
         },
         subscribe(fn) {
           listeners.add(fn)
@@ -92,6 +99,11 @@ window.__ModuleLoader__.load({
       }
     }
     const store = createStore()
+    /** 把错误转成可读文本（优先 stack），供日志/自检上报使用。 */
+    function describeError(error) {
+      if (!error) return String(error)
+      return error.stack || error.message || String(error)
+    }
     function useStore() {
       const [snap, setSnap] = React.useState(store.get())
       React.useEffect(() => store.subscribe(() => setSnap(store.get())), [])
@@ -220,11 +232,15 @@ window.__ModuleLoader__.load({
     }
     async function uiLog(message) {
       try {
-        await fetch('/chunk-download/ui-log', {
+        const res = await fetch('/chunk-download/ui-log', {
           method: 'POST', headers: { 'content-type': 'text/plain' },
           body: String(message).slice(0, 2000), keepalive: true,
-        }).catch(() => {})
-      } catch {}
+        })
+        if (!res.ok && typeof console !== 'undefined') console.warn('[chunk-download] ui-log HTTP ' + res.status)
+      } catch (error) {
+        // 自检日志是尽力而为：宿主没有该路由/网络失败时退回控制台，不影响主流程
+        if (typeof console !== 'undefined') console.warn('[chunk-download] ui-log 失败：' + describeError(error))
+      }
     }
     function openPanel(host) {
       const s = store.get()
@@ -552,7 +568,10 @@ window.__ModuleLoader__.load({
         if (typeof document !== 'undefined' && ReactDOM && typeof ReactDOM.createPortal === 'function') {
           return ReactDOM.createPortal(node, document.body)
         }
-      } catch (_) {}
+      } catch (error) {
+        // portal 失败（如测试环境没有 document.body）时退回原地渲染
+        if (typeof console !== 'undefined') console.warn('[chunk-download] createPortal 失败，退回原地渲染：', error)
+      }
       return node
     }
     function portalPanel() {
@@ -655,9 +674,17 @@ window.__ModuleLoader__.load({
           style.id = 'cdl-style'
           style.textContent = CSS
           document.head.appendChild(style)
-          return () => { try { style.remove() } catch {} }
+          return () => {
+            try {
+              style.remove()
+            } catch (error) {
+              uiLog('remove style failed: ' + describeError(error))
+            }
+          }
         })
-      } catch (_) {}
+      } catch (error) {
+        uiLog('inject style failed: ' + describeError(error))
+      }
       const slots = ctx.slots || (ctx.get && ctx.get('slots'))
       if (!slots) { uiLog('slots service unavailable'); return }
       /**

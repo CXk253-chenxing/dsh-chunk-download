@@ -121,7 +121,10 @@ function sendJson(res, status, value) {
   try {
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
     res.end(JSON.stringify(value))
-  } catch {}
+  } catch (error) {
+    // 响应可能已断开/已结束：记录但不抛出，避免拖垮调用方
+    console.warn(`[chunk-download] 写响应失败：${error?.message ?? error}`)
+  }
 }
 
 async function readBody(req, limit = 64 * 1024) {
@@ -149,7 +152,13 @@ function resolveRustTool(explicit) {
     '/root/dsh-chunk-download/rust/target/release/dsh-dl-rs',
   ].filter((p) => typeof p === 'string' && p.trim())
   for (const p of candidates) {
-    try { fs.accessSync(p, fs.constants.X_OK); return p } catch {}
+    try {
+      fs.accessSync(p, fs.constants.X_OK)
+      return p
+    } catch {
+      // 该候选不存在/不可执行，试下一个
+      continue
+    }
   }
   return ''
 }
@@ -167,7 +176,14 @@ function runRust(binary, args, timeoutMs = 60000) {
       resolve({ code, stdout: stdout.trim(), stderr: stderr.trim() })
     }
     const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] })
-    const timer = setTimeout(() => { try { child.kill() } catch {} finish(-1) }, timeoutMs)
+    const timer = setTimeout(() => {
+      try {
+        child.kill()
+      } catch (error) {
+        if (error?.code !== 'ESRCH') console.warn(`[chunk-download] 结束 Rust 工具失败：${error?.message ?? error}`)
+      }
+      finish(-1)
+    }, timeoutMs)
     timer.unref?.()
     child.stdout.on('data', (d) => { stdout += d })
     child.stderr.on('data', (d) => { stderr += d })
@@ -185,7 +201,12 @@ function nameFromURL(raw) {
     const u = new URL(raw)
     const rawSeg = u.pathname.split('/').filter(Boolean).pop() || ''
     let seg = rawSeg
-    try { seg = decodeURIComponent(rawSeg) } catch {}
+    try {
+      seg = decodeURIComponent(rawSeg)
+    } catch {
+      // 非法百分号转义：保留原始段名
+      seg = rawSeg
+    }
     // 解码后可能含 / 或 \：只取最后一段；. / .. / NUL / 盘符冒号一律回退
     seg = seg.split(/[\\/]/).pop() || ''
     if (!seg || seg === '.' || seg === '..' || /[\0:]/.test(seg)) return 'download.bin'
@@ -206,7 +227,10 @@ export function apply(ctx, config = {}) {
     try {
       const fn = ctx.logger?.[level] || ctx.logger?.info
       if (typeof fn === 'function') fn.call(ctx.logger, `chunk-download: ${message}`)
-    } catch {}
+    } catch (error) {
+      // 宿主 logger 自身异常时退回 console，保证日志不丢
+      console.warn(`[chunk-download] logger 调用失败（${message}）：${error?.message ?? error}`)
+    }
   }
 
   const rustTool = resolveRustTool(options.rustTool)
@@ -234,13 +258,17 @@ export function apply(ctx, config = {}) {
   try {
     const saved = JSON.parse(fs.readFileSync(hiddenFile, 'utf8'))
     if (Array.isArray(saved)) for (const id of saved) if (typeof id === 'string') state.hidden.add(id)
-  } catch {}
+  } catch (error) {
+    if (error?.code !== 'ENOENT') log('warn', `读取 hidden.json 失败（忽略）：${error?.message ?? error}`)
+  }
   function persistHidden() {
     try {
       fs.mkdirSync(options.stateDir, { recursive: true })
       const ids = [...state.hidden].slice(-500)
-      fsp.writeFile(hiddenFile, JSON.stringify(ids)).catch(() => {})
-    } catch {}
+      fsp.writeFile(hiddenFile, JSON.stringify(ids)).catch((error) => log('warn', `写入 hidden.json 失败：${error?.message ?? error}`))
+    } catch (error) {
+      log('warn', `保存 hidden.json 失败：${error?.message ?? error}`)
+    }
   }
 
   // 内核客户端：懒初始化。找不到内置/配置的内核时，会从 tts-kernel 的 GitHub Release 自动下载并缓存。
@@ -313,7 +341,9 @@ export function apply(ctx, config = {}) {
         const i = line.indexOf(':')
         if (i > 0) headers[line.slice(0, i).trim()] = line.slice(i + 1).trim()
       }
-    } catch {}
+    } catch (error) {
+      if (error?.code !== 'ENOENT') log('warn', `读取设备桥头文件失败：${error?.message ?? error}`)
+    }
     return headers
   }
   async function bridgeCall(pathname, timeoutMs = 8000) {
@@ -334,7 +364,9 @@ export function apply(ctx, config = {}) {
         ? `${task.filename || task.url} · ${fmtMB(task.total || task.downloaded)}`
         : `${task.filename || task.url}${task.error ? '：' + String(task.error).slice(0, 80) : ''}`
       await bridgeCall(`/app/notify?title=${encodeURIComponent(title)}&text=${encodeURIComponent(text)}`)
-    } catch {}
+    } catch (error) {
+      log('warn', `发送完成通知失败：${error?.message ?? error}`)
+    }
   }
 
   async function exportTask(id) {
@@ -500,7 +532,9 @@ export function apply(ctx, config = {}) {
         } else if (raw.status === 'failed') {
           await notifyTask(snapshot(raw))
         }
-      } catch {}
+      } catch (error) {
+        log('warn', `任务终态处理失败：${error?.message ?? error}`)
+      }
     }, 300)
     timer.unref?.()
     terminalTimers.set(id, timer)
@@ -539,7 +573,12 @@ export function apply(ctx, config = {}) {
       try {
         const r = fs.realpathSync(cur)
         return tail.length ? path.join(r, ...tail.reverse()) : r
-      } catch {}
+      } catch (error) {
+        // 路径尚不存在：向上找最近的已存在祖先（ENOENT/ENOTDIR 属正常），其它错误记日志
+        if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') {
+          log('warn', `realpath 失败（回退到最近祖先）：${cur}：${error?.message ?? error}`)
+        }
+      }
       const parent = path.dirname(cur)
       if (parent === cur) return path.resolve(String(target))
       tail.push(path.basename(cur))
@@ -793,7 +832,7 @@ export function apply(ctx, config = {}) {
         log('warn', `跳过删除：路径不在 allowedDirRoots 内或指向目录本身：${p}`)
         continue
       }
-      await fsp.rm(p, { force: true, recursive: true }).catch(() => {})
+      await fsp.rm(p, { force: true, recursive: true }).catch((error) => log('warn', `删除文件失败：${p}：${error?.message ?? error}`))
     }
   }
 
@@ -905,13 +944,25 @@ export function apply(ctx, config = {}) {
   // 兜底：即使宿主没有走插件 dispose 直接 process.exit，也要把内核子进程一并结束，
   // 否则残留子进程会让旧 Web / 容器无法确认退出。
   const onProcessExit = () => {
-    try { kernel?.kill?.('SIGKILL') } catch {}
+    try {
+      kernel?.kill?.('SIGKILL')
+    } catch (error) {
+      console.warn(`[chunk-download] 退出时结束内核失败：${error?.message ?? error}`)
+    }
   }
   process.once('exit', onProcessExit)
   ctx.effect?.(() => () => {
     disposed = true
-    try { kernelAbort.abort() } catch {}
-    try { process.removeListener('exit', onProcessExit) } catch {}
+    try {
+      kernelAbort.abort()
+    } catch (error) {
+      console.warn(`[chunk-download] 中止内核初始化失败：${error?.message ?? error}`)
+    }
+    try {
+      process.removeListener('exit', onProcessExit)
+    } catch (error) {
+      console.warn(`[chunk-download] 移除 exit 监听失败：${error?.message ?? error}`)
+    }
     for (const timer of terminalTimers.values()) clearTimeout(timer)
     terminalTimers.clear()
     const k = kernel
@@ -970,7 +1021,9 @@ export function apply(ctx, config = {}) {
       try {
         const origin = typeof inner.webServer.getOrigin === 'function' ? inner.webServer.getOrigin() : ''
         if (origin) extraTrustedHost = new URL(origin).host
-      } catch {}
+      } catch (error) {
+        log('warn', `读取 web 服务 origin 失败（仅用 Host 回环校验）：${error?.message ?? error}`)
+      }
       inner.effect(() => inner.webServer.register({
         kind: 'exact',
         path: '/chunk-download/tasks',
@@ -1035,9 +1088,12 @@ export function apply(ctx, config = {}) {
             try {
               const st = await fsp.stat(file)
               if (st.size > 256 * 1024) {
-                await fsp.rename(file, `${file}.1`).catch(() => {})
+                await fsp.rename(file, `${file}.1`).catch((error) => log('warn', `轮转 ui.log 失败：${error?.message ?? error}`))
               }
-            } catch {}
+            } catch (error) {
+              // 首次写日志时文件还不存在，属正常
+              if (error?.code !== 'ENOENT') log('warn', `检查 ui.log 失败：${error?.message ?? error}`)
+            }
             await fsp.appendFile(file, `${new Date().toISOString()} ${body}\n`)
           } catch (error) {
             log('warn', `写 ui.log 失败：${error?.message ?? error}`)
@@ -1195,7 +1251,9 @@ export function apply(ctx, config = {}) {
           try {
             const stats = await fetchBTStats(String(args.id), false)
             bt = stats[0] || null
-          } catch {}
+          } catch (error) {
+            log('warn', `查询 BT 统计失败（仅显示任务信息）：${error?.message ?? error}`)
+          }
         }
         const text = bt ? `${formatTaskBlock(snap)}\n\n${formatBTStats(bt)}` : formatTaskBlock(snap)
         return { ok: true, task: snap, ...(bt ? { bt } : {}), text }

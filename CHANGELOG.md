@@ -26,6 +26,9 @@
     注入 `TTS_*` 环境变量，不经 shell）、`webhooks[]`（完成后 POST JSON）。任务快照新增 `postStatus`/`extractedDir`。
   - 插件 `cordis.patch.yml` 新增上述配置项；`chunk_download` 工具 schema 新增对应参数；README / 内核 `docs/ndjson-protocol.md` 同步。
   - 测试：内核 `go test ./...` 全绿；插件 `npm test` 31 通过（新增 resolver/autoExtract/postScript+webhook/bt 空结果 4 个用例）。
+  - **错误处理可观测性（代码质量扫描修复）**：清理 `client.js` / `index.js` / `lib/kernel.js` 中全部空 `catch {}` 与 `.catch(() => {})`（GitHub 代码质量扫描的 medium 告警）——
+    store 监听器异常上报 `uiLog`、`uiLog` 失败回退 `console.warn`、设备桥/通知/hidden.json/realpath/ui.log 写入失败按 ENOENT 等预期错误区分后记 `log('warn')`、
+    内核/Rust 子进程结束失败按 ESRCH 区分、`createPortal`/样式注入失败记录后降级；行为保持尽力而为，不再静默吞错。
 
 - **UI 交互优化（2026-12-23）**：任务面板新增「全部 / 进行中 / 已结束」筛选（带数量）；
   所有控制操作（含批量）有执行中状态、防重复提交，失败在面板顶部显示原因（不再静默吞错）；
