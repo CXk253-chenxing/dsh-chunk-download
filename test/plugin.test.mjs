@@ -816,3 +816,95 @@ test('0.6.0：批量部分失败要如实返回 failed / errors（不能只报�
     await fsp.rm(root, { recursive: true, force: true })
   }
 })
+
+test('0.6.0：remove 只删本次新建的解压目录，复用预存在目录时不误删用户文件', async () => {
+  const zip = makeStoredZip([
+    { name: 'hello.txt', data: 'owned-hello' },
+    { name: 'sub/inner.txt', data: 'owned-inner' },
+  ])
+  const server = await startFileServer({ payload: zip })
+  const root = await makeTempDir()
+  const outDir = path.join(root, 'out')
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, { dir: outDir, stateDir: path.join(root, 'state'), connections: 2, notifyOnComplete: false })
+  const download = tools.get('chunk_download')
+  const control = tools.get('chunk_download_control')
+  try {
+    // 1) 默认解压目录（本次新建）→ extractedOwned=true，remove 时整目录删掉
+    const owned = await download.execute({ url: server.url, filename: 'owned.zip', autoExtract: true, waitMs: 30000 })
+    assert.equal(owned.task.status, 'completed')
+    assert.equal(owned.task.extractedOwned, true)
+    await fsp.access(path.join(outDir, 'owned', 'hello.txt'))
+    const rm1 = await control.execute({ id: owned.task.id, action: 'remove', deleteFile: true })
+    assert.equal(rm1.ok, true)
+    await assert.rejects(fsp.access(path.join(outDir, 'owned')), /ENOENT/)
+    await assert.rejects(fsp.access(path.join(outDir, 'owned.zip')), /ENOENT/)
+
+    // 2) extractDir 指向预先存在的目录（里面已有用户文件）→ extractedOwned=false，remove 不能删目录
+    const shared = path.join(outDir, 'shared')
+    await fsp.mkdir(shared, { recursive: true })
+    await fsp.writeFile(path.join(shared, 'keep.txt'), 'user-data')
+    const reused = await download.execute({
+      url: server.url, filename: 'reused.zip', autoExtract: true, extractDir: 'shared', waitMs: 30000,
+    })
+    assert.equal(reused.task.status, 'completed')
+    assert.equal(reused.task.extractedOwned, false)
+    await fsp.access(path.join(shared, 'hello.txt'))
+    const rm2 = await control.execute({ id: reused.task.id, action: 'remove', deleteFile: true })
+    assert.equal(rm2.ok, true)
+    // 用户原有文件与解压出的文件都保留（不整目录删），只有压缩包按 deleteFile 删除
+    const keep = await fsp.readFile(path.join(shared, 'keep.txt'), 'utf8')
+    assert.equal(keep, 'user-data')
+    await fsp.access(path.join(shared, 'hello.txt'))
+    await assert.rejects(fsp.access(path.join(outDir, 'reused.zip')), /ENOENT/)
+  } finally {
+    await dispose()
+    await server.close()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('0.6.0：单个 URL 解析/递归出多个任务时按批量返回（不再只报第一个任务）', async () => {
+  const payload = makePayload(8 * 1024)
+  const server = http.createServer((req, res) => {
+    const p = req.url.split('?')[0]
+    if (p === '/d/' || p === '/d') {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<html><body><a href="one.bin">1</a><a href="two.bin">2</a></body></html>')
+      return
+    }
+    if (p === '/d/one.bin' || p === '/d/two.bin') {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': payload.length })
+      res.end(payload)
+      return
+    }
+    res.writeHead(404)
+    res.end('no')
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const root = await makeTempDir()
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), connections: 2, notifyOnComplete: false })
+  const download = tools.get('chunk_download')
+  const wait = tools.get('chunk_download_wait')
+  try {
+    const res = await download.execute({ url: `${base}/d/`, recursive: true, waitMs: 5000 })
+    assert.equal(res.ok, true)
+    assert.equal(res.ids.length, 2, `应创建 2 个任务：${JSON.stringify(res.ids)}`)
+    assert.equal(res.tasks.length, 2, '应返回全部任务快照')
+    assert.match(res.text, /已提交 2 个下载任务/)
+    for (const id of res.ids) {
+      const done = await wait.execute({ id, timeoutMs: 30000 })
+      assert.equal(done.task.status, 'completed')
+    }
+    const one = await fsp.readFile(path.join(root, 'out', 'one.bin'))
+    assert.equal(sha256(one), sha256(payload))
+    const two = await fsp.readFile(path.join(root, 'out', 'two.bin'))
+    assert.equal(sha256(two), sha256(payload))
+  } finally {
+    await dispose()
+    await new Promise((resolve) => server.close(resolve))
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})

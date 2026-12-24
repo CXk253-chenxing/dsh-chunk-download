@@ -447,6 +447,7 @@ export function apply(ctx, config = {}) {
       // 0.6.0 新增：后处理结果 / 自动做种状态
       postStatus: t.postStatus || null,
       extractedDir: t.extractedDir || null,
+      extractedOwned: t.extractedOwned === true,
       seeding: t.seeding === true,
       seedingDone: t.seedingDone === true,
     }
@@ -841,8 +842,13 @@ export function apply(ctx, config = {}) {
     if (deleteFile) {
       targets.push(path.join(dir, name + '.part'), path.join(dir, name))
       for (const f of Array.isArray(t.files) ? t.files : []) targets.push(f)
-      // 自动解压出来的目录也属于这个任务的产物：删除任务文件时一并清掉（仍受 allowedDirRoots 限制）
-      if (typeof t.extractedDir === 'string' && t.extractedDir) targets.push(t.extractedDir)
+      // 自动解压出来的目录属于这个任务的产物：删除任务文件时一并清掉（仍受 allowedDirRoots 限制）。
+      // 只有 extractedOwned=true（解压时该目录是新建的）才整目录删除；复用预先存在的目录（如 extractDir 指向已有文件夹）
+      // 时绝不递归删除，避免误删用户原有文件。
+      if (typeof t.extractedDir === 'string' && t.extractedDir) {
+        if (t.extractedOwned === true) targets.push(t.extractedDir)
+        else log('warn', `跳过删除解压目录（非本次新建，避免误删已有文件）：${t.extractedDir}`)
+      }
     }
     const dirReal = realResolve(dir)
     for (const p of targets) {
@@ -895,14 +901,15 @@ export function apply(ctx, config = {}) {
           await k.request({ op: 'cancel', id }, 15000)
           await waitStatus(id, (x) => TERMINAL.has(x.status), 8000)
         }
+        // 先校验目录白名单：校验失败就什么都不动（不能先删内核记录再报错，留下「记录没了、文件还在」的半完成状态）
+        if (deleteFile && !withinRoots(t.dir || options.dir)) {
+          throw new Error(`任务目录不在允许范围（allowedDirRoots）：${t.dir || options.dir}；不能删除其文件`)
+        }
         // 让内核也彻底移除这条记录：进行中的先取消，后台自动做种（autoSeed）一并停止并关闭 torrent client。
         // 内核只删记录与运行态，不删磁盘文件；文件仍由下面按 deleteFile 处理。任务已不存在时忽略错误。
         const rm = await k.request({ op: 'remove', id }, 20000)
         if (rm.ev !== 'ok') log('warn', `内核移除任务 ${id} 失败（忽略）：${rm.message || rm.ev || '未知原因'}`)
         await refresh()
-        if (deleteFile && !withinRoots(t.dir || options.dir)) {
-          throw new Error(`任务目录不在允许范围（allowedDirRoots）：${t.dir || options.dir}；不能删除其文件`)
-        }
         await removeFiles(id, deleteFile, t)
         state.hidden.add(id)
         persistHidden()
@@ -1223,7 +1230,9 @@ export function apply(ctx, config = {}) {
         ? `\n\n⚠ 有 ${added.failed.length} 条地址未能创建任务：\n${added.failed.slice(0, 10).map((u, i) => `  ${i + 1}. ${u} — ${(added.errors[i] || '未知原因').slice(0, 160)}`).join('\n')}${added.failed.length > 10 ? `\n  … 还有 ${added.failed.length - 10} 条` : ''}`
         : ''
 
-      if (urls.length === 1) {
+      // 单个 URL 解析出多个任务（播放列表 / 网盘 / 递归）时不能按「单任务」处理：
+      // 只等/只报第一个任务会漏掉其余任务（waitMs 也只等了一个）。
+      if (urls.length === 1 && ids.length === 1) {
         const id = ids[0]
         const waitMs = Number(args.waitMs) || 0
         if (waitMs > 0) {
@@ -1243,6 +1252,10 @@ export function apply(ctx, config = {}) {
           ...(added.failed.length ? { failed: added.failed, errors: added.errors } : {}),
           text: `${formatTaskBlock(snapshot(tasks[0]))}\n\n进度可在桌面侧边栏 / 会话标题栏看到，也可用 chunk_download_status 查询。${failNote}`,
         }
+      }
+      if (urls.length === 1 && Number(args.waitMs) > 0) {
+        // 解析/递归展开成多个任务：waitMs 无法同时等所有任务，明确提示并立即返回
+        log('warn', `单个 URL 展开了 ${ids.length} 个任务，waitMs 仅对单任务生效，已立即返回`)
       }
 
       const lines = [`已提交 ${ids.length} 个下载任务（请求 ${urls.length} 条地址${added.failed.length ? `，失败 ${added.failed.length} 条` : ''}）：`]

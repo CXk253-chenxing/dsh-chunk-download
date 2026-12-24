@@ -48,6 +48,30 @@
       文件名 255 字节上限（URL/解析器给出的超长名不再 ENAMETOOLONG，重名追加 ` (n)` 也留足空间）；内核重启后复位 `seeding`（不再永远显示「后台自动做种中」）。
     - 测试：内核新增 `interplay_test.go`（递归 resolve / 嵌套分类 / 名称上限 / 重启复位做种）；
       插件新增 KernelClient 回执匹配 5 个用例（rid / 旧内核 FIFO / list 返回 null / 长操作顺延 / rid 回退）与 resolve 脱敏、remove/clear 清内核记录、批量部分失败 3 个用例。
+  - **功能组合自查（第二轮，插件与内核各自内部的功能相互影响）**：
+    - **AutoSeed / SeedOnly 之前其实不会上传**：anacrolix 的 `seeding()` 要求 `cfg.Seed=true`，之前只设了 `NoUpload=false` 而 `Seed` 仅跟随 `btSeed`，
+      所以「后台做种」一个字节都传不出去。现在 `btSeed || autoSeed || seedOnly` 都会真正做种（新增内核测试：另一个内核实例直接从 AutoSeed 做种方下载成功）。
+    - **后处理失败不再把下载标成 failed**：脚本/webhook 失败时只记录在 `postStatus`，任务保持 `completed`；
+      之前会标 failed，导致 wait/status 报失败，`retry` 还会把已下好的文件重下一次（改名成 `name (1)`）。
+    - **`remove` 与任务收尾竞态**：`saveState` 与 `RemoveResult` 现在用同一把锁串行化，已移除任务的状态文件不会再被写回（否则内核重启后任务复活），也不再广播已移除任务的终态事件。
+    - **分类目录与重名预留**：`category`/`autoClassify` 在下载开始时还不知道目标目录，之前换目录后不重新预留名字，
+      同名任务会覆盖已在分类目录里的文件；现在换目录后在目标目录重新预留（`same.mkv` → `same (1).mkv`）。
+    - **`extractDelete` + `postScript` 顺序**：脚本现在在删除原压缩包**之前**执行，`TTS_FILE` 仍存在、`TTS_EXTRACTED_DIR` 指向解压目录；
+      之前 `extractDelete` 先删了压缩包，脚本拿到的是不存在的路径。
+    - **删除任务文件不再误删预存在目录**：内核新增 `extractedOwned`（解压目录是否本次新建）；插件 `remove` 只整目录删除 owned 的解压目录，
+      `extractDir` 指向已有文件夹时（如 `shared/`）只删压缩包、保留用户原有文件；`remove` 先校验目录白名单再让内核删记录，避免半完成状态。
+    - **BT 做种细节**：`seedOnly` 进度直接 100%（`done=total`）；前台做种（`btSeed`）也会标记 `seeding`，到期/停止后置 `seedingDone`；
+      做种中被暂停后恢复不再重新下载整个种子（校验已有数据后继续做种，新增 `seeded` 标记）。
+    - **其它**：BT 任务名以 `.zip` 结尾但实际是目录时不再当压缩包解（后处理跳过）；Webhook payload 增加 `files`（DASH 分离轨）并对目录型任务按目录内文件总和计 size；
+      解析出的 GitHub 下载链接也会套用 `githubMirror` 镜像；`playlist`/`netdisk` 显式要求解析但未装 yt-dlp 时报清晰错误（不再静默下载页面 HTML）；
+      tracker 订阅后台拉取在任务已被移除时不再操作已关闭的 torrent；`chunk_download_status` / 任务块对 DASH 分离轨列出全部 `files`。
+    - **终态事件顺序**：`run()` 之前先 `close(doneCh)` 再 `saveState` + 广播终态事件，`Wait` 返回后调用方可能立刻退出，
+      CLI `--json` 会丢掉 `state` 事件、消费方也会在 done 之后才看到 state；现在顺序改为「落盘 → 广播终态 → 再 close(doneCh)」。
+    - **`serve` 长操作不再阻塞其它 op**：`add`/`resolve`/`remove` 改为 goroutine 并发处理（回执用 per-request `rid` 闭包，不再用全局变量），
+      长操作在途时 `list`/`pause`/`cancel`/`remove`/`limit`/`btstats` 仍立即回执 —— 之前一个慢 resolver/目录树展开会让 UI 轮询卡住、暂停/取消点不动。
+      注意：并发后回执顺序 ≠ 请求顺序，插件已按 `rid` 匹配；不带 `rid` 的旧客户端不要在长操作在途时并发请求。
+    - **单 URL 展开出多任务**：`chunk_download` 对「一个 URL 解析/递归出多个任务」现在按批量返回全部任务（之前只等/只报第一个任务，`waitMs` 也只听第一个）；`waitMs` 仅单任务生效。
+    - 测试：内核 `go test ./...` 全绿（新增 13 个组合用例）；插件 `npm test` **41 通过 / 1 跳过**（新增 extractedOwned、单 URL 多任务用例）。
 
 - **UI 交互优化（2026-12-23）**：任务面板新增「全部 / 进行中 / 已结束」筛选（带数量）；
   所有控制操作（含批量）有执行中状态、防重复提交，失败在面板顶部显示原因（不再静默吞错）；
