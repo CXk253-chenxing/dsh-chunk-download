@@ -356,3 +356,50 @@ test('KernelClient：旧内核拒绝 rid 时自动回退为不带 rid 重发', a
     await cleanup()
   }
 })
+
+test('ensureKernelBinary：版本探测异步执行，不阻塞事件循环（启动卡顿回归）', async () => {
+  const root = await makeTempDir()
+  const bin = path.join(root, 'slow-kernel')
+  // 模拟「exec 慢」的内核：1s 后才报版本。若用 spawnSync，整个事件循环会被冻结 1s
+  await fsp.writeFile(bin, '#!/bin/sh\nsleep 1\necho "tts-kernel 0.6.0"\n', { mode: 0o755 })
+  let ticks = 0
+  const timer = setInterval(() => { ticks += 1 }, 50)
+  const started = Date.now()
+  try {
+    const res = await ensureKernelBinary({
+      config: { kernelVersion: 'v0.6.0' },
+      stateDir: path.join(root, 'state'),
+      localResolver: () => bin,
+    })
+    const elapsed = Date.now() - started
+    assert.equal(res.binary, bin, '应复用时延后报出版本的内核')
+    assert.equal(res.source, 'local')
+    assert.ok(elapsed >= 900, `应等版本探测完成（实际 ${elapsed}ms）`)
+    assert.ok(ticks >= 5, `版本探测期间事件循环必须保持运转（ticks=${ticks}）`)
+  } finally {
+    clearInterval(timer)
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('ensureKernelBinary：自带内核缺少可执行位时自动补权限，不落入网络下载', async (t) => {
+  if (process.platform === 'win32') return t.skip('Windows 没有可执行位语义')
+  const root = await makeTempDir()
+  const bin = path.join(root, 'noexec-kernel')
+  await fsp.writeFile(bin, '#!/bin/sh\necho "tts-kernel 0.6.0"\n', { mode: 0o644 })
+  const st0 = await fsp.stat(bin)
+  assert.equal(st0.mode & 0o111, 0, '前置条件：初始没有可执行位')
+  try {
+    const res = await ensureKernelBinary({
+      config: { kernelVersion: 'v0.6.0' },
+      stateDir: path.join(root, 'state'),
+      localResolver: () => bin,
+    })
+    assert.equal(res.binary, bin)
+    assert.equal(res.source, 'local', '补权限后应直接可用，而不是去网络下载')
+    const st = await fsp.stat(bin)
+    assert.ok((st.mode & 0o111) !== 0, '应自动补上可执行位')
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})

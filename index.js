@@ -284,6 +284,7 @@ export function apply(ctx, config = {}) {
   /** 解析/自动获取内核二进制并启动内核进程（只执行一次，不阻塞插件加载）。 */
   function initKernel() {
     if (!kernelInit) kernelInit = (async () => {
+      const initStarted = Date.now()
       try {
         const baseFetch = options.fetchImpl || fetch
         // 插件被卸载/Web 退出时中止仍在进行的下载/校验请求，避免旧 Web 进程被未完成的 fetch 拖住。
@@ -302,8 +303,10 @@ export function apply(ctx, config = {}) {
         kernelBinary = ensured.binary
         kernelSource = ensured.source
         kernelError = ensured.error || ''
+        log('info', `内核准备完成：来源 ${kernelSource || '未知'}${ensured.version ? ' v' + ensured.version : ''}，耗时 ${Date.now() - initStarted}ms${kernelError ? '（' + kernelError + '）' : ''}`)
       } catch (error) {
         if (!disposed) kernelError = String(error?.message ?? error)
+        log('warn', `内核准备失败（耗时 ${Date.now() - initStarted}ms）：${kernelError}`)
       }
       // dispose 可能发生在 ensureKernelBinary 等待期间：此时绝不能再创建/启动内核子进程，
       // 否则子进程句柄会让旧的 Web 进程无法退出。
@@ -320,7 +323,12 @@ export function apply(ctx, config = {}) {
         onEvent: (ev) => handleKernelEvent(ev),
       })
       kernel.start()
-      log('info', `插件已加载（Go 内核 ${kernelBinary}，来源 ${kernelSource || '未知'}）：默认 ${options.connections} 连接，下载目录 ${options.dir}，同时 ${options.maxConcurrentTasks || '不限'} 个任务，限速 ${options.speedLimit ? formatSpeed(options.speedLimit) : '不限'}`)
+      log('info', `插件已加载（Go 内核 ${kernelBinary}，来源 ${kernelSource || '未知'}，启动耗时 ${Date.now() - initStarted}ms）：默认 ${options.connections} 连接，下载目录 ${options.dir}，同时 ${options.maxConcurrentTasks || '不限'} 个任务，限速 ${options.speedLimit ? formatSpeed(options.speedLimit) : '不限'}`)
+      // 启动探活：内核拉起后应很快能回应 list；超时只告警（不阻塞插件加载），
+      // 避免出现「插件像是卡住了但没有任何原因」的情况。
+      kernel.request({ op: 'list' }, 8000).then((res) => {
+        if (res?.ev === 'timeout') log('warn', `内核已拉起但 8s 内没有响应（${kernelBinary}）；下载相关操作可能较慢或不可用`)
+      }).catch(() => {})
       return kernel
     })()
     return kernelInit
