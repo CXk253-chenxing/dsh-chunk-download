@@ -1,5 +1,5 @@
 # chunk-download（下载）bundle patch
-# 注册宿主插件：给 agent 提供 chunk_download / status / control / wait / probe 五个工具。
+# 注册宿主插件：给 agent 提供 chunk_download / status / control / wait / probe / verify / resolve / bt 八个工具。
 # 0.5.0 起内核为 Go 版 TTS Kernel（`tts-kernel`，HTTP/FTP/SFTP/HLS/DASH/BT/ED2K/Metalink）。
 - insert:
     - id: chunk-download
@@ -50,3 +50,28 @@
         # 设备桥
         bridgeUrl: 'http://127.0.0.1:3091'
         bridgeHeadersFile: '/root/.dsh/.bridge_headers'
+        # ---- 0.6.0 新增能力（任务级参数可覆盖）----
+        # 解析器：''/auto（仅视频页/播放列表/网盘自动调 yt-dlp）| ytdlp | js | command | none
+        resolver: ''
+        resolverPath: ''
+        resolverScript: ''
+        resolverCommand: ''
+        # DASH 音视频合并：''/auto（内置纯 Go 优先，失败回退 ffmpeg）| purego | ffmpeg | none
+        muxMode: ''
+        # GitHub 下载镜像前缀（如 https://gh-proxy.com/）；githubMirrorAuto=true 自动附带内置镜像
+        githubMirror: ''
+        githubMirrorAuto: false
+        # BT tracker 订阅地址（纯文本 / JSON / bencode）
+        trackerSubscriptions: []
+        # FTPS/FTPES 跳过证书校验（自签证书，不推荐）
+        ftpsInsecure: false
+        # 下载完成后自动解压 zip/7z/rar/tar*（extractDir/extractDelete 任务级可配）
+        autoExtract: false
+        # 按扩展名自动分类到子目录
+        autoClassify: false
+        # 下载到指定分类子目录（留空不分类）
+        category: ''
+        # 下载后脚本（.sh/.py/可执行文件；文件名作为 argv[1]，不经 shell）
+        postScript: ''
+        # 完成后 POST JSON 通知地址（http/https）
+        webhooks: []

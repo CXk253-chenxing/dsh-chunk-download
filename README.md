@@ -35,7 +35,14 @@
 - **界面**：工具栏小窗口（只显示百分比 + 细进度条；槽位已有其他注册时不强行占用）、完成提示、会话标题栏进度胶囊、侧边栏入口、任务面板（暂停 / 继续 / 重试 / 取消 / 导出 / 清理已完成 / 全局限速）；
   多任务时显示**总进度**（聚合已下载 / 总大小 + 总速度 + 剩余时间），`chunk_download_status` 也输出总进度行
 - **工具（agent）**：`chunk_download` · `chunk_download_status` · `chunk_download_control` · `chunk_download_wait` ·
-  `chunk_download_probe`（Rust） · `chunk_download_verify`（Rust）
+  `chunk_download_probe`（Rust） · `chunk_download_verify`（Rust） · `chunk_download_resolve`（只解析不下载） · `chunk_download_bt`（BT tracker/peer/分片统计）
+- **0.6.0 新增**：
+  - **解析器（resolver）**：`resolver: auto|ytdlp|js|command|none` + `resolverScript` / `resolverCommand` / `resolverPath`；支持视频页、播放列表（`playlist`）、网盘分享（`netdisk`）解析，解析结果仍交给内核下载（`chunk_download_resolve` 可只解析）
+  - **内置纯 Go DASH 音视频合并**：默认不再依赖外部 `ffmpeg`（`muxMode: auto|purego|ffmpeg|none`；auto 先纯 Go、失败回退 ffmpeg、再保留分离轨）
+  - **BT 管理增强**：`trackers[]` 自定义 tracker、`trackerSubscriptions[]` 订阅（文本/JSON/bencode 自动拉取合并）、`autoSeed` 下载完成后转后台做种、`seedOnly`；`chunk_download_bt` 与 `chunk_download_status` 可看 peer / 分片 / 流量统计
+  - **FTP / FTPES 目录树 + 递归下载**：`recursive`、`maxDepth`、`maxFiles`、`includePattern` / `excludePattern`；`ftps://`、`ftpes://` 走显式 AUTH TLS + PROT P，自签证书可 `ftpsInsecure`
+  - **GitHub 镜像**：`githubMirror` 前缀 / `githubMirrorAuto` 内置镜像候选，自动并入 `mirrors` 故障切换
+  - **下载后处理**：`autoExtract`（zip / 7z / rar / tar*，防 Zip Slip 与符号链接）、`extractDir`、`extractDelete`、`category` / `autoClassify` 自动分类、`postScript` 下载后脚本（文件路径作 argv[1] + `TTS_*` 环境变量，不经 shell）、`webhooks` 完成回调
 - **内核侧**：`tts-kernel serve`（NDJSON over stdio，插件用）/ `tts-kernel rpc`（aria2 JSON-RPC 兼容，独立进程）；协议文档见内核仓库 `docs/`
 - **自动获取 Go 内核**：插件自带 `bin/<os>-<arch>/tts-kernel`（本项目含 linux-arm64）；其它平台或缺失时自动从
   [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases) 下载当前平台二进制并缓存到

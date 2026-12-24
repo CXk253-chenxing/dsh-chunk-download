@@ -35,7 +35,20 @@
   (pause / resume / retry / cancel / export / clear finished / global rate limit); with multiple tasks it shows
   **aggregate progress** (total downloaded / total size + total speed + ETA); `chunk_download_status` prints an overall line too
 - **Agent tools**: `chunk_download`, `chunk_download_status`, `chunk_download_control`, `chunk_download_wait`,
-  `chunk_download_probe` (Rust), `chunk_download_verify` (Rust)
+  `chunk_download_probe` (Rust), `chunk_download_verify` (Rust), `chunk_download_resolve` (resolve only, no download),
+  `chunk_download_bt` (BT tracker / peer / piece stats)
+- **New in 0.6.0**:
+  - **Resolver**: `resolver: auto|ytdlp|js|command|none` plus `resolverScript` / `resolverCommand` / `resolverPath`;
+    parses video pages, playlists (`playlist`) and netdisk shares (`netdisk`); resolved URLs are still downloaded by the kernel
+  - **Built-in pure-Go DASH A/V muxer**: no external `ffmpeg` needed by default (`muxMode: auto|purego|ffmpeg|none`;
+    auto tries pure Go first, then ffmpeg, then keeps separate tracks)
+  - **BT management**: custom `trackers[]`, `trackerSubscriptions[]` (text/JSON/bencode, fetched and merged), `autoSeed`
+    (seeds in the background after completion), `seedOnly`; `chunk_download_bt` / status show peer, piece and traffic stats
+  - **FTP / FTPES directory trees and recursive downloads**: `recursive`, `maxDepth`, `maxFiles`, `includePattern` /
+    `excludePattern`; `ftps://` and `ftpes://` use explicit AUTH TLS + PROT P, `ftpsInsecure` for self-signed certs
+  - **GitHub mirrors**: `githubMirror` prefix / `githubMirrorAuto` built-in candidates merged into `mirrors` failover
+  - **Post-processing**: `autoExtract` (zip / 7z / rar / tar*, Zip-Slip and symlink safe), `extractDir`, `extractDelete`,
+    `category` / `autoClassify`, `postScript` (file path as argv[1] + `TTS_*` env vars, no shell), `webhooks` completion callback
 - **Auto-provisioned Go kernel**: a `bin/<os>-<arch>/tts-kernel` is bundled (linux-arm64 in this repo); on other
   platforms (or if missing) the plugin downloads the matching binary from
   [TTS Kernel releases](https://github.com/CXk253-chenxing/tts-kernel/releases) and caches it under

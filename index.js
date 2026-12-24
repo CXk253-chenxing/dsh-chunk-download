@@ -13,6 +13,9 @@
  *   chunk_download_control  暂停 / 恢复 / 取消 / 重试 / 删除 / 导出 / 全部暂停 / 全部恢复 / 清理 / 全局限速
  *   chunk_download_wait     阻塞等某个任务结束
  *   chunk_download_probe    协议探测（协议 / 大小 / Range / ETag / 文件名）
+ *   chunk_download_verify   多算法校验（Rust 工具）
+ *   chunk_download_resolve  只解析链接（yt-dlp / JS 脚本 / 自定义命令 / FTP 目录树 / 网页递归）
+ *   chunk_download_bt       BT 任务的 tracker / peer / 分片统计
  *
  * 注册的 HTTP 路由（供 client.js 轮询）：
  *   GET  /chunk-download/tasks     任务列表 + 汇总
@@ -40,6 +43,11 @@ const PROMPT_TEXT = [
   '它用 Go 内核做多连接分片、断点续传、多源镜像、限速、校验、超时重试与协议解析，比 bash 里的 curl/wget 单连接快得多；',
   '不要用 curl 硬下大文件，`web_fetch` 只用于读网页/API 文本，不能下二进制。',
   '- 新建：`chunk_download {url | urls[], dir?, filename?, connections?, speedLimit?, checksum?, sha256?, mirrors?, autoMirror?, timeoutMs?, cleanupOnFailure?, btFiles?, btSeed?, maxBandwidth?, export?, waitMs?}`',
+  '- 视频页 / 播放列表 / 网盘分享：`chunk_download {url, resolver: "auto"|"ytdlp"|"js"|"command", playlist?, netdisk?, resolverScript?, resolverCommand?}`（解析后仍交给内核下载）；只解析不下载用 `chunk_download_resolve {url, ...}`',
+  '- FTP 目录树 / 网页递归：`chunk_download {url, recursive: true, maxDepth?, maxFiles?, includePattern?, excludePattern?}`；FTPES 自签证书加 `ftpsInsecure: true`',
+  '- BT 管理：`trackers?`（自定义 tracker）、`trackerSubscriptions?`（订阅地址）、`autoSeed?`（下完转后台做种）；统计用 `chunk_download_bt {id?, detail?}`',
+  '- 下载后处理：`autoExtract?`（zip/7z/rar/tar*）、`extractDir?`、`extractDelete?`、`category?` / `autoClassify?`、`postScript?`（本地脚本，文件路径作 argv[1]）、`webhooks?`（POST JSON）',
+  '- GitHub 加速：`githubMirror?`（镜像前缀）、`githubMirrorAuto?`；DASH 音视频合并默认内置纯 Go muxer（`muxMode?: auto|purego|ffmpeg|none`），无外部 ffmpeg 依赖',
   '- 跟进：`chunk_download_status {id?}`；`chunk_download_wait {id, timeoutMs?}`；`chunk_download_probe {url}`（协议探测，Rust 工具）；`chunk_download_verify {path, checksum?}`（多算法校验，Rust 工具）',
   '- 干预：`chunk_download_control {id?, action: pause|resume|cancel|retry|remove|export|clear|pauseAll|resumeAll|limit, rate?, deleteFile?}`',
   '- 桌面侧边栏 / 会话标题栏 / 输入框工具栏会实时显示进度；完成后可 `export: true` 或 `control {action:"export"}` 送进手机 Download/DeepSeekHarness',
@@ -91,6 +99,21 @@ function resolveOptions(config = {}) {
     // 安全：web 路由同源校验（默认开）；webToken 非空时还要求 x-chunk-download-token 头
     webAuth: config.webAuth !== false,
     webToken: str('webToken', ''),
+    // ---- 0.6.0 新增能力的全局默认（任务级参数可覆盖）----
+    resolver: str('resolver', ''), // auto | ytdlp | js | command | none
+    resolverPath: str('resolverPath', ''),
+    resolverScript: str('resolverScript', ''),
+    resolverCommand: str('resolverCommand', ''),
+    muxMode: str('muxMode', ''), // auto | purego | ffmpeg | none
+    githubMirror: str('githubMirror', ''),
+    githubMirrorAuto: config.githubMirrorAuto === true,
+    trackerSubscriptions: list('trackerSubscriptions'),
+    ftpsInsecure: config.ftpsInsecure === true,
+    autoClassify: config.autoClassify === true,
+    autoExtract: config.autoExtract === true,
+    category: str('category', ''),
+    postScript: str('postScript', ''),
+    webhooks: list('webhooks'),
   }
 }
 
@@ -384,6 +407,11 @@ export function apply(ctx, config = {}) {
       speedLimit: t.options?.speedLimit ?? 0,
       checksum: t.options?.checksum || t.options?.sha256 || '',
       httpMode: t.options?.httpMode || '',
+      // 0.6.0 新增：后处理结果 / 自动做种状态
+      postStatus: t.postStatus || null,
+      extractedDir: t.extractedDir || null,
+      seeding: t.seeding === true,
+      seedingDone: t.seedingDone === true,
     }
   }
 
@@ -571,6 +599,20 @@ export function apply(ctx, config = {}) {
     return Object.keys(out).length ? out : undefined
   }
 
+  /** 安全的相对子目录名（category / extractDir）：禁止绝对路径与 .. 逃逸。 */
+  function validateRelSubdir(value, label) {
+    const v = String(value ?? '').trim()
+    if (!v) return undefined
+    if (v.length > 128) throw new Error(`${label} 过长（上限 128）：${v.slice(0, 32)}…`)
+    const parts = v.replace(/\\/g, '/').split('/')
+    for (const part of parts) {
+      if (!part || part === '.' || part === '..' || /[\0:*?"<>|]/.test(part)) {
+        throw new Error(`${label} 不合法：${value}（只能是相对子目录名，不能含 ..、绝对路径或非法字符）`)
+      }
+    }
+    return parts.join('/')
+  }
+
   function buildOptions(input = {}) {
     const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
     const int = (v, d, min = 0) => {
@@ -579,6 +621,23 @@ export function apply(ctx, config = {}) {
     }
     const bool = (v) => (typeof v === 'boolean' ? v : undefined)
     const strList = (v) => (Array.isArray(v) && v.length ? v.map(String).filter(Boolean) : undefined)
+    const enumOf = (v, allowed) => {
+      const s = str(v)
+      if (s === undefined) return undefined
+      const low = s.toLowerCase()
+      if (!allowed.includes(low)) throw new Error(`参数取值不合法：${v}（可选 ${allowed.join('/')}）`)
+      return low
+    }
+    const urlsList = (v, label) => {
+      const arr = strList(v)
+      if (!arr) return undefined
+      for (const u of arr) {
+        let parsed
+        try { parsed = new URL(u) } catch { throw new Error(`${label} 不是合法 URL：${u}`) }
+        if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error(`${label} 只支持 http/https：${u}`)
+      }
+      return arr
+    }
     const o = {
       dir: validateDir(str(input.dir) || options.dir),
       name: validateFilename(str(input.filename) || str(input.name) || ''),
@@ -609,6 +668,35 @@ export function apply(ctx, config = {}) {
       sshHostKey: str(input.sshHostKey),
       sshKnownHosts: str(input.sshKnownHosts),
       sshInsecureIgnoreHostKey: bool(input.sshInsecureIgnoreHostKey),
+      // ---- 0.6.0：resolver / 递归 / FTP 树 / BT 增强 / 后处理 ----
+      resolver: enumOf(input.resolver ?? options.resolver, ['auto', 'ytdlp', 'js', 'command', 'none']),
+      resolverPath: str(input.resolverPath) || options.resolverPath || undefined,
+      resolverScript: str(input.resolverScript) || options.resolverScript || undefined,
+      resolverCommand: str(input.resolverCommand) || options.resolverCommand || undefined,
+      resolverArgs: strList(input.resolverArgs),
+      playlist: bool(input.playlist),
+      netdisk: bool(input.netdisk),
+      recursive: bool(input.recursive),
+      maxDepth: input.maxDepth ? int(input.maxDepth, 0, 1) : undefined,
+      maxFiles: input.maxFiles ? int(input.maxFiles, 0, 1) : undefined,
+      includePattern: strList(input.includePattern)?.join(','),
+      excludePattern: strList(input.excludePattern)?.join(','),
+      ftpsInsecure: bool(input.ftpsInsecure) ?? (options.ftpsInsecure ? true : undefined),
+      trackers: strList(input.trackers),
+      trackerSubscriptions: strList(input.trackerSubscriptions) || (options.trackerSubscriptions.length ? options.trackerSubscriptions : undefined),
+      autoSeed: bool(input.autoSeed),
+      seedOnly: bool(input.seedOnly),
+      seedName: str(input.seedName),
+      autoExtract: bool(input.autoExtract) ?? (options.autoExtract ? true : undefined),
+      extractDir: validateRelSubdir(input.extractDir, 'extractDir'),
+      extractDelete: bool(input.extractDelete),
+      category: validateRelSubdir(input.category ?? options.category, 'category'),
+      autoClassify: bool(input.autoClassify) ?? (options.autoClassify ? true : undefined),
+      postScript: str(input.postScript) || options.postScript || undefined,
+      webhooks: urlsList(input.webhooks, 'webhook') || (options.webhooks.length ? options.webhooks : undefined),
+      githubMirror: str(input.githubMirror) || options.githubMirror || undefined,
+      githubMirrorAuto: bool(input.githubMirrorAuto) ?? (options.githubMirrorAuto ? true : undefined),
+      muxMode: enumOf(input.muxMode ?? options.muxMode, ['auto', 'purego', 'ffmpeg', 'none']),
     }
     if (!o.name) delete o.name
     for (const key of Object.keys(o)) if (o[key] === undefined) delete o[key]
@@ -995,6 +1083,34 @@ export function apply(ctx, config = {}) {
     sshHostKey: { type: 'string', description: 'SFTP 主机公钥（authorized_keys 行或 SHA256 指纹；不填则用 known_hosts 校验）' },
     sshKnownHosts: { type: 'string', description: 'SFTP known_hosts 路径（默认 ~/.ssh/known_hosts）' },
     sshInsecureIgnoreHostKey: { type: 'boolean', description: '不推荐：显式关闭 SFTP 主机密钥校验（仅测试/受控环境）' },
+    resolver: { type: 'string', enum: ['auto', 'ytdlp', 'js', 'command', 'none'], description: '解析器：auto（默认，仅视频页/播放列表/网盘链接自动调 yt-dlp）/ ytdlp / js（node 脚本）/ command（自定义可执行文件）/ none' },
+    resolverPath: { type: 'string', description: 'yt-dlp 可执行文件路径（默认从 PATH 找）' },
+    resolverScript: { type: 'string', description: 'JS 解析脚本路径（node 执行，stdout 输出 JSON：{"url":...} 或 {"entries":[...]} 或数组）' },
+    resolverCommand: { type: 'string', description: '自定义解析命令（可执行文件路径，URL 作为最后一个参数传入，stdout 输出 JSON）' },
+    resolverArgs: { type: 'array', items: { type: 'string' }, description: '传给解析器的额外参数' },
+    playlist: { type: 'boolean', description: '强制按播放列表解析（yt-dlp --yes-playlist）' },
+    netdisk: { type: 'boolean', description: '按网盘分享链接解析（配合 resolver）' },
+    recursive: { type: 'boolean', description: '递归下载：展开 HTTP 页面链接 / FTP 目录树' },
+    maxDepth: { type: 'integer', description: '递归深度（默认 2，上限 5）' },
+    maxFiles: { type: 'integer', description: '递归/目录树最多文件数（默认 200，上限 1000）' },
+    includePattern: { type: 'array', items: { type: 'string' }, description: '只下载匹配的文件通配（如 ["*.mp4","*.mkv"]）' },
+    excludePattern: { type: 'array', items: { type: 'string' }, description: '排除匹配的文件通配' },
+    ftpsInsecure: { type: 'boolean', description: 'FTPS/FTPES 跳过证书校验（自签证书，不推荐）' },
+    trackers: { type: 'array', items: { type: 'string' }, description: '自定义 BT tracker URL 列表（udp:// / http:// / https:// / wss://）' },
+    trackerSubscriptions: { type: 'array', items: { type: 'string' }, description: 'tracker 订阅地址（纯文本/JSON/bencode 列表，自动拉取并合并）' },
+    autoSeed: { type: 'boolean', description: '下载完成后转后台自动做种（任务本身正常完成，不阻塞）' },
+    seedOnly: { type: 'boolean', description: '不下载，直接对 dir 中已有文件做种' },
+    seedName: { type: 'string', description: 'seedOnly 时的种子/文件名称' },
+    autoExtract: { type: 'boolean', description: '下载完成后自动解压 zip/7z/rar/tar(.gz/.bz2/.xz)/tgz' },
+    extractDir: { type: 'string', description: '解压到子目录（相对目录名，默认与压缩包同名）' },
+    extractDelete: { type: 'boolean', description: '解压成功后删除原压缩包' },
+    category: { type: 'string', description: '下载到分类子目录（如 Videos）' },
+    autoClassify: { type: 'boolean', description: '按扩展名自动分类（Images/Videos/Music/Archives/Documents/Software/Other）' },
+    postScript: { type: 'string', description: '下载后脚本（.sh/.py/可执行文件；文件路径作为 argv[1]，环境变量 TTS_FILE 等，不经 shell）' },
+    webhooks: { type: 'array', items: { type: 'string' }, description: '完成后 POST JSON 通知的 URL（http/https）' },
+    githubMirror: { type: 'string', description: 'GitHub 下载镜像前缀（如 https://gh-proxy.com/）' },
+    githubMirrorAuto: { type: 'boolean', description: 'GitHub 链接自动附带内置镜像候选' },
+    muxMode: { type: 'string', enum: ['auto', 'purego', 'ffmpeg', 'none'], description: 'DASH 音视频合并：auto（默认内置纯 Go 优先，失败回退 ffmpeg）/ purego / ffmpeg / none' },
     export: { type: 'boolean', description: 'true = 完成后自动送进手机 Download/DeepSeekHarness' },
     waitMs: { type: 'integer', description: '>0 时阻塞等待任务结束（毫秒，建议 ≤120000），默认 0 立即返回' },
   }
@@ -1074,7 +1190,15 @@ export function apply(ctx, config = {}) {
         const t = state.tasks.get(String(args.id))
         if (!t) throw new Error(`没有这个任务：${args.id}`)
         const snap = snapshot(t)
-        return { ok: true, task: snap, text: formatTaskBlock(snap) }
+        let bt = null
+        if (snap.protocol === 'torrent' || snap.protocol === 'magnet') {
+          try {
+            const stats = await fetchBTStats(String(args.id), false)
+            bt = stats[0] || null
+          } catch {}
+        }
+        const text = bt ? `${formatTaskBlock(snap)}\n\n${formatBTStats(bt)}` : formatTaskBlock(snap)
+        return { ok: true, task: snap, ...(bt ? { bt } : {}), text }
       }
       const limit = Number(args.limit) > 0 ? Math.min(200, Math.trunc(Number(args.limit))) : 20
       await refresh()
@@ -1149,6 +1273,109 @@ export function apply(ctx, config = {}) {
         task: result.task,
         text: `${head}\n${formatTaskBlock(result.task)}`,
       }
+    },
+  })
+
+  /** 查询 BT 任务统计（tracker/peer/分片）。 */
+  async function fetchBTStats(id, detail = false) {
+    const k = await getKernel()
+    const res = await k.request({ op: 'btstats', ...(id ? { id } : {}), detail: detail === true }, 15000)
+    if (res.ev !== 'btstats') throw new Error(res.message || '查询 BT 统计失败')
+    return Array.isArray(res.stats) ? res.stats : []
+  }
+
+  function formatBTStats(info) {
+    if (!info) return '（暂无 BT 统计）'
+    const lines = []
+    const pct = info.pieceCount > 0 ? `${info.completedPieces}/${info.pieceCount}` : '0/0'
+    lines.push(`BT 统计 ${info.id || ''}`)
+    lines.push(`  peer: 已知 ${info.peerCount ?? 0} / 已连接 ${info.connectedPeers ?? 0}（上传 ${info.uploadingPeers ?? 0}，下载 ${info.downloadingPeers ?? 0}）`)
+    lines.push(`  分片: 完成 ${pct}，部分 ${info.partialPieces ?? 0}${info.pieceStates ? `，状态 ${info.pieceStates.slice(0, 64)}${info.pieceStates.length > 64 ? '…' : ''}` : ''}`)
+    lines.push(`  流量: 下载 ${formatBytesLocal(info.downloaded ?? 0)} / 上传 ${formatBytesLocal(info.uploaded ?? 0)}（分享率 ${Number(info.ratio || 0).toFixed(2)}）${info.seeding ? ' · 做种中' : ''}`)
+    if (Array.isArray(info.trackers) && info.trackers.length) lines.push(`  tracker: ${info.trackers.slice(0, 6).join(', ')}${info.trackers.length > 6 ? ` 等 ${info.trackers.length} 个` : ''}`)
+    if (Array.isArray(info.peersDetail) && info.peersDetail.length) {
+      lines.push(`  peer 明细（${info.peersDetail.length}）：`)
+      for (const p of info.peersDetail.slice(0, 12)) {
+        lines.push(`    - ${p.addr || '?'}${p.client ? ` [${p.client}]` : ''} ↓${formatBytesLocal(p.downloaded ?? 0)} ↑${formatBytesLocal(p.uploaded ?? 0)}${p.connected === false ? '（未连接）' : ''}`)
+      }
+    }
+    return lines.join('\n')
+  }
+
+  function formatBytesLocal(n) {
+    const v = Number(n) || 0
+    if (v < 1024) return `${v} B`
+    const units = ['KB', 'MB', 'GB', 'TB']
+    let val = v / 1024
+    let i = 0
+    while (val >= 1024 && i < units.length - 1) { val /= 1024; i += 1 }
+    return `${val.toFixed(1)} ${units[i]}`
+  }
+
+  ctx.tools.register({
+    name: 'chunk_download_resolve',
+    description: [
+      '只解析链接、不下载：把视频页面 / 播放列表 / 网盘分享 / FTP 目录树 / 递归网页解析成可直接下载的直链列表。',
+      'resolver=auto（默认）时只对视频页/播放列表/网盘链接自动调 yt-dlp；也可指定 js（node 脚本）或 command（自定义命令）。',
+      '解析出的条目可直接把 url 传给 chunk_download 下载（或给 chunk_download 传同样的 resolver 参数一步完成）。',
+    ].join('\n'),
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: '要解析的链接（视频页 / 播放列表 / 网盘分享 / FTP 目录 / 网页）' },
+        resolver: { type: 'string', enum: ['auto', 'ytdlp', 'js', 'command', 'none'], description: '解析器模式' },
+        resolverPath: { type: 'string', description: 'yt-dlp 路径' },
+        resolverScript: { type: 'string', description: 'JS 脚本路径（node）' },
+        resolverCommand: { type: 'string', description: '自定义解析命令' },
+        playlist: { type: 'boolean', description: '按播放列表解析' },
+        netdisk: { type: 'boolean', description: '按网盘链接解析' },
+        recursive: { type: 'boolean', description: '递归展开网页链接 / FTP 目录树' },
+        maxDepth: { type: 'integer', description: '递归深度（默认 2，上限 5）' },
+        maxFiles: { type: 'integer', description: '最多文件数（默认 200，上限 1000）' },
+        includePattern: { type: 'array', items: { type: 'string' }, description: '包含通配' },
+        excludePattern: { type: 'array', items: { type: 'string' }, description: '排除通配' },
+        ftpsInsecure: { type: 'boolean', description: 'FTPS/FTPES 跳过证书校验' },
+        headers: { type: 'object', additionalProperties: true, description: '请求头（解析页面时使用）' },
+      },
+      required: ['url'],
+      additionalProperties: false,
+    },
+    output: OUTPUT,
+    async execute(args = {}) {
+      const url = String(args.url ?? '').trim()
+      if (!url) throw new Error('需要 url')
+      const opts = buildOptions(args)
+      delete opts.dir
+      const k = await getKernel()
+      const res = await k.request({ op: 'resolve', url, options: opts }, 130000)
+      if (res.ev !== 'resolved') throw new Error(res.message || '解析失败')
+      const items = Array.isArray(res.items) ? res.items : []
+      const lines = [`解析出 ${items.length} 个条目：`]
+      items.slice(0, 50).forEach((it, i) => {
+        lines.push(`  ${i + 1}. ${it.name ? `${it.name} — ` : ''}${it.url}`)
+      })
+      if (items.length > 50) lines.push(`  … 还有 ${items.length - 50} 条`)
+      if (items.length === 0) lines.push('  （没有解析到可用链接；可能是直链或解析器未命中）')
+      return { ok: true, count: items.length, items, text: lines.join('\n') }
+    },
+  })
+
+  ctx.tools.register({
+    name: 'chunk_download_bt',
+    description: '查看 BT 任务的 tracker / peer / 分片统计（给 id 看单个任务的详情，detail=true 附 peer 与分片明细；不给 id 列出全部 BT 任务摘要）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '任务 id（BT 任务），省略则列出全部 BT 任务' },
+        detail: { type: 'boolean', description: 'true = 返回 peer 与分片明细（数据较大）' },
+      },
+      additionalProperties: false,
+    },
+    output: OUTPUT,
+    async execute(args = {}) {
+      const stats = await fetchBTStats(args.id ? String(args.id) : undefined, args.detail === true)
+      const text = stats.length ? stats.map(formatBTStats).join('\n\n') : '没有 BT 任务（或该任务没有 BT 统计）'
+      return { ok: true, stats, text }
     },
   })
 

@@ -6,6 +6,27 @@
 
 跨度较大的一次更新（NDJSON 协议不变，插件仍走 NDJSON over stdio）：
 
+- **0.6.0 新增能力（2026-12-24，内核 + 插件同步）**：
+  - **Resolver 解析接口**：`resolver`（`auto`/`ytdlp`/`js`/`command`/`none`）+ `resolverPath`/`resolverScript`/`resolverCommand`/`resolverArgs`，
+    支持视频页、播放列表（`playlist`）、网盘分享（`netdisk`）解析；解析结果（直链/标题/请求头/镜像）仍交给现有内核下载；
+    子任务自动置 `resolver=none` 防二次解析；子进程禁 stdin、超时、输出上限，仅允许 http/https/ftp/ftps/sftp 结果。
+    插件新增 `chunk_download_resolve` 工具（只解析不下载）与内核 `resolve` NDJSON op / `tts-kernel resolve` 子命令。
+  - **内置纯 Go DASH 音视频合并**：`muxMode`（`auto`/`purego`/`ffmpeg`/`none`），基于 `mp4ff` 把分离的 video/audio fMP4 重组为单文件，
+    默认 `auto` 先纯 Go、失败回退外部 ffmpeg、再保留分离轨；不再强制依赖外部 ffmpeg。
+  - **BT 管理增强**：`trackers[]` 自定义 tracker、`trackerSubscriptions[]`（文本/JSON/bencode 订阅，并发拉取合并）、
+    `autoSeed`（下载完成转后台做种，任务本身正常 completed）、`seedOnly`；`BTTaskInfo` 统计（tracker/peer/分片/流量/分享率/做种状态），
+    内核新增 `btstats` NDJSON op，插件新增 `chunk_download_bt` 工具，`chunk_download_status` 对 BT 任务附带统计；
+    任务快照新增 `seeding`/`seedingDone`。
+  - **FTP 目录树 + FTPES**：`recursive`/`maxDepth`/`maxFiles`/`includePattern`/`excludePattern`；FTP 目录树下载保留相对子目录；
+    `ftps://`、`ftpes://` 走显式 AUTH TLS + PROT P（控制与数据通道加密），`ftpsInsecure` 支持自签证书。
+  - **HTTP 递归下载**：`recursive` 展开同 host 网页链接（限 4MB 页面、深度/文件数上限、通配过滤）。
+  - **GitHub 镜像**：`githubMirror` 前缀 / `githubMirrorAuto` 内置候选，自动并入 `mirrors` 故障切换。
+  - **下载后处理**：`autoExtract`（zip/7z/rar/tar/tar.gz/tgz/tar.bz2/tar.xz/gz，Zip Slip、符号链接、大小上限防护）、
+    `extractDir`/`extractDelete`、`category`/`autoClassify` 分类目录、`postScript`（`.sh`/`.py`/可执行文件，文件路径作 argv[1]，
+    注入 `TTS_*` 环境变量，不经 shell）、`webhooks[]`（完成后 POST JSON）。任务快照新增 `postStatus`/`extractedDir`。
+  - 插件 `cordis.patch.yml` 新增上述配置项；`chunk_download` 工具 schema 新增对应参数；README / 内核 `docs/ndjson-protocol.md` 同步。
+  - 测试：内核 `go test ./...` 全绿；插件 `npm test` 31 通过（新增 resolver/autoExtract/postScript+webhook/bt 空结果 4 个用例）。
+
 - **UI 交互优化（2026-12-23）**：任务面板新增「全部 / 进行中 / 已结束」筛选（带数量）；
   所有控制操作（含批量）有执行中状态、防重复提交，失败在面板顶部显示原因（不再静默吞错）；
   操作成功后立即合并返回的任务状态；单条任务可「取消 / 重试 / 导出 / 移除记录（保留文件）」，

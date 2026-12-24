@@ -8,6 +8,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
+import http from 'node:http'
+import zlib from 'node:zlib'
 import { createHash } from 'node:crypto'
 
 import { apply, name as pluginName, inject } from '../index.js'
@@ -110,7 +112,7 @@ function createFakeContext() {
   return { ctx, tools, promptSections, routes, dispose: async () => { for (const fn of disposers.reverse()) await fn() } }
 }
 
-test('插件注册：六个工具 + 合法 schema + 系统提示词', async () => {
+test('插件注册：八个工具 + 合法 schema + 系统提示词', async () => {
   assert.equal(pluginName, 'chunk-download')
   assert.deepEqual(inject, ['tools'])
 
@@ -119,8 +121,10 @@ test('插件注册：六个工具 + 合法 schema + 系统提示词', async () =
   try {
     assert.deepEqual([...tools.keys()].sort(), [
       'chunk_download',
+      'chunk_download_bt',
       'chunk_download_control',
       'chunk_download_probe',
+      'chunk_download_resolve',
       'chunk_download_status',
       'chunk_download_verify',
       'chunk_download_wait',
@@ -138,6 +142,11 @@ test('插件注册：六个工具 + 合法 schema + 系统提示词', async () =
     for (const key of ['url', 'urls', 'sha256', 'checksum', 'dir', 'connections', 'waitMs', 'mirrors', 'autoMirror', 'httpMode', 'btFiles', 'ed2kServers']) {
       assert.ok(downloadSchema.properties[key], `缺少参数 ${key}`)
     }
+    for (const key of ['resolver', 'resolverScript', 'recursive', 'trackers', 'trackerSubscriptions', 'autoSeed', 'autoExtract', 'category', 'autoClassify', 'postScript', 'webhooks', 'githubMirror', 'muxMode', 'ftpsInsecure']) {
+      assert.ok(downloadSchema.properties[key], `缺少 0.6.0 新参数 ${key}`)
+    }
+    assert.equal(downloadSchema.properties.resolver.enum.includes('ytdlp'), true)
+    assert.equal(downloadSchema.properties.muxMode.enum.includes('purego'), true)
     assert.deepEqual(tools.get('chunk_download_control').parameters.properties.action.enum, [
       'pause', 'resume', 'retry', 'cancel', 'remove', 'export', 'pauseAll', 'resumeAll', 'clear', 'limit',
     ])
@@ -480,6 +489,196 @@ test('安全：文件名路径遍历 / 目录白名单 / 危险请求头 / 越�
   } finally {
     await dispose()
     await server.close()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+/** 构造一个只存储（不压缩）的 ZIP 缓冲：entries = [{ name, data }]。 */
+function makeStoredZip(entries) {
+  const localParts = []
+  const centralParts = []
+  let offset = 0
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, 'utf8')
+    const content = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf8')
+    const crc = zlib.crc32(content) >>> 0
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(0, 6)
+    local.writeUInt16LE(0, 8) // store
+    local.writeUInt16LE(0, 10)
+    local.writeUInt16LE(0, 12)
+    local.writeUInt32LE(crc, 14)
+    local.writeUInt32LE(content.length, 18)
+    local.writeUInt32LE(content.length, 22)
+    local.writeUInt16LE(nameBuf.length, 26)
+    local.writeUInt16LE(0, 28)
+    localParts.push(local, nameBuf, content)
+
+    const central = Buffer.alloc(46)
+    central.writeUInt32LE(0x02014b50, 0)
+    central.writeUInt16LE(20, 4)
+    central.writeUInt16LE(20, 6)
+    central.writeUInt16LE(0, 8)
+    central.writeUInt16LE(0, 10)
+    central.writeUInt16LE(0, 12)
+    central.writeUInt16LE(0, 14)
+    central.writeUInt32LE(crc, 16)
+    central.writeUInt32LE(content.length, 20)
+    central.writeUInt32LE(content.length, 24)
+    central.writeUInt16LE(nameBuf.length, 28)
+    central.writeUInt16LE(0, 30)
+    central.writeUInt16LE(0, 32)
+    central.writeUInt16LE(0, 34)
+    central.writeUInt16LE(0, 36)
+    central.writeUInt32LE(0, 38)
+    central.writeUInt32LE(offset, 42)
+    centralParts.push(central, nameBuf)
+
+    offset += local.length + nameBuf.length + content.length
+  }
+  const centralBuf = Buffer.concat(centralParts)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(0, 4)
+  end.writeUInt16LE(0, 6)
+  end.writeUInt16LE(entries.length, 8)
+  end.writeUInt16LE(entries.length, 10)
+  end.writeUInt32LE(centralBuf.length, 12)
+  end.writeUInt32LE(offset, 16)
+  end.writeUInt16LE(0, 20)
+  return Buffer.concat([...localParts, centralBuf, end])
+}
+
+test('0.6.0：resolver（JS 脚本）解析 → 自动分类下载', async () => {
+  const payload = makePayload(64 * 1024)
+  const server = await startFileServer({ payload })
+  const root = await makeTempDir()
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), connections: 2, notifyOnComplete: false })
+  const resolve = tools.get('chunk_download_resolve')
+  const download = tools.get('chunk_download')
+  const wait = tools.get('chunk_download_wait')
+  try {
+    const scriptPath = path.join(root, 'resolver.mjs')
+    const shareURL = 'https://share.example.invalid/video/123'
+    await fsp.writeFile(scriptPath, `const u = process.argv[2]\nconsole.log(JSON.stringify({ entries: [{ url: ${JSON.stringify(server.url)}, name: 'video.mp4' }] }))\n`)
+    // 1) 只解析
+    const resolved = await resolve.execute({ url: shareURL, resolver: 'js', resolverScript: scriptPath })
+    assert.equal(resolved.ok, true)
+    assert.equal(resolved.count, 1)
+    assert.equal(resolved.items[0].url, server.url)
+    assert.equal(resolved.items[0].name, 'video.mp4')
+    assert.match(resolved.text, /video\.mp4/)
+    // 2) 一步解析 + 下载 + autoClassify → out/Videos/video.mp4
+    const started = await download.execute({
+      url: shareURL, resolver: 'js', resolverScript: scriptPath, autoClassify: true, waitMs: 30000,
+    })
+    assert.equal(started.ok, true)
+    assert.equal(started.task.status, 'completed')
+    const file = await fsp.readFile(path.join(root, 'out', 'Videos', 'video.mp4'))
+    assert.equal(sha256(file), sha256(payload))
+    // 3) 坏脚本（非 JSON）→ 报错
+    const badScript = path.join(root, 'bad.mjs')
+    await fsp.writeFile(badScript, 'console.log("not json")\n')
+    await assert.rejects(resolve.execute({ url: shareURL, resolver: 'js', resolverScript: badScript }), /解析|JSON|json/)
+    // 4) 危险 scheme 解析结果被拒
+    const evilScript = path.join(root, 'evil.mjs')
+    await fsp.writeFile(evilScript, `console.log(JSON.stringify({ url: 'file:///etc/passwd' }))\n`)
+    await assert.rejects(resolve.execute({ url: shareURL, resolver: 'js', resolverScript: evilScript }), /不允许|协议|URL/)
+    await wait.execute({ id: started.task.id, timeoutMs: 5000 }).catch(() => {})
+  } finally {
+    await dispose()
+    await server.close()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('0.6.0：autoExtract 自动解压 zip + extractDelete + snapshot 字段', async () => {
+  const zip = makeStoredZip([
+    { name: 'hello.txt', data: 'hello-from-zip' },
+    { name: 'sub/inner.txt', data: 'inner-content' },
+  ])
+  const server = await startFileServer({ payload: zip })
+  const root = await makeTempDir()
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), connections: 2, notifyOnComplete: false })
+  const download = tools.get('chunk_download')
+  const wait = tools.get('chunk_download_wait')
+  try {
+    const started = await download.execute({
+      url: server.url, filename: 'archive.zip', autoExtract: true, extractDelete: true, waitMs: 30000,
+    })
+    assert.equal(started.ok, true)
+    assert.equal(started.task.status, 'completed')
+    assert.equal(started.task.extractedDir, path.join(root, 'out', 'archive'))
+    assert.match(started.task.postStatus, /已解压/)
+    assert.match(started.task.postStatus, /已删除原压缩包/)
+    const hello = await fsp.readFile(path.join(root, 'out', 'archive', 'hello.txt'), 'utf8')
+    assert.equal(hello, 'hello-from-zip')
+    const inner = await fsp.readFile(path.join(root, 'out', 'archive', 'sub', 'inner.txt'), 'utf8')
+    assert.equal(inner, 'inner-content')
+    await assert.rejects(fsp.access(path.join(root, 'out', 'archive.zip')), /ENOENT/)
+    // category 参数（相对子目录校验）
+    const cat = await download.execute({ url: server.url, filename: 'cat.zip', category: 'Archives', waitMs: 30000 })
+    assert.equal(cat.ok, true)
+    await fsp.access(path.join(root, 'out', 'Archives', 'cat.zip'))
+    await assert.rejects(download.execute({ url: server.url, filename: 'bad.zip', category: '../escape' }), /category 不合法/)
+    await assert.rejects(download.execute({ url: server.url, filename: 'bad2.zip', webhooks: ['ftp://x'] }), /webhook 只支持/)
+    await wait.execute({ id: started.task.id, timeoutMs: 5000 }).catch(() => {})
+  } finally {
+    await dispose()
+    await server.close()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('0.6.0：postScript 执行 + webhook 回调 + chunk_download_bt 空结果', async () => {
+  const payload = makePayload(32 * 1024)
+  const server = await startFileServer({ payload })
+  const root = await makeTempDir()
+  const marker = path.join(root, 'marker.txt')
+  const hooks = []
+  const hookServer = http.createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    hooks.push({ url: req.url, contentType: req.headers['content-type'], body })
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end('{"ok":true}')
+  })
+  await new Promise((resolve) => hookServer.listen(0, '127.0.0.1', resolve))
+  const hookURL = `http://127.0.0.1:${hookServer.address().port}/hook`
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), connections: 2, notifyOnComplete: false })
+  const download = tools.get('chunk_download')
+  const bt = tools.get('chunk_download_bt')
+  try {
+    const scriptPath = path.join(root, 'post.sh')
+    await fsp.writeFile(scriptPath, `#!/bin/sh\nprintf '%s' "$TTS_FILE" > ${JSON.stringify(marker)}\n`, { mode: 0o755 })
+    const started = await download.execute({
+      url: server.url, filename: 'scripted.bin', postScript: scriptPath, webhooks: [hookURL], waitMs: 30000,
+    })
+    assert.equal(started.ok, true)
+    assert.equal(started.task.status, 'completed')
+    assert.match(started.task.postStatus, /脚本执行成功/)
+    assert.match(started.task.postStatus, /Webhook 成功 1 条/)
+    const marked = await fsp.readFile(marker, 'utf8')
+    assert.equal(marked, path.join(root, 'out', 'scripted.bin'))
+    assert.equal(hooks.length, 1)
+    assert.equal(hooks[0].contentType, 'application/json')
+    const body = JSON.parse(hooks[0].body)
+    assert.equal(body.event, 'download.completed')
+    assert.equal(body.name, 'scripted.bin')
+    assert.equal(body.size, payload.length)
+    // 非 BT 任务查询 BT 统计：ok 但为空
+    const stats = await bt.execute({})
+    assert.equal(stats.ok, true)
+    assert.equal(stats.stats.length, 0)
+  } finally {
+    await dispose()
+    await server.close()
+    await new Promise((resolve) => hookServer.close(resolve))
     await fsp.rm(root, { recursive: true, force: true })
   }
 })
