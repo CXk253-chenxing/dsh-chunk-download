@@ -72,6 +72,23 @@
       注意：并发后回执顺序 ≠ 请求顺序，插件已按 `rid` 匹配；不带 `rid` 的旧客户端不要在长操作在途时并发请求。
     - **单 URL 展开出多任务**：`chunk_download` 对「一个 URL 解析/递归出多个任务」现在按批量返回全部任务（之前只等/只报第一个任务，`waitMs` 也只听第一个）；`waitMs` 仅单任务生效。
     - 测试：内核 `go test ./...` 全绿（新增 13 个组合用例）；插件 `npm test` **41 通过 / 1 跳过**（新增 extractedOwned、单 URL 多任务用例）。
+  - **安全审查修复（2026-12-25，子代理只读审计后）**：
+    - **后处理竞态（High）**：任务新增 `postProcessing` 标记；解压/脚本/webhook 完成前 `Wait` 与插件 `waitTask` 不再把任务当终态，
+      `waitMs` 返回时 `postStatus`/`extractedDir` 已就绪；插件 `refresh` 合并时显式覆盖布尔字段（修复 `postProcessing`/`seeding` 从 true 变 false 时残留 true 的问题）。
+    - **解压路径逃逸（High/Medium）**：`extractDir` 路径上的符号链接祖先、`category`/`autoClassify` 目录、解压目标内部的符号链接目录全部拒绝；
+      解压**拒绝覆盖**已存在的普通文件（`O_EXCL`）；解压失败清理只删本次新建的文件；解压条目数上限 20000（防 inode/CPU DoS）；
+      tar 允许包内安全的相对符号链接（Node 发行包 `bin/npm` 这类），绝对/逃逸链接仍拒绝。
+    - **JS 沙箱默认不回退 Node（High）**：`jsRuntime` 默认（空）只走内置 goja 沙箱，脚本 `require` 等不能自行触发回退到完整 Node；
+      只有显式 `jsRuntime=auto`（或插件已配置/安装 Node 时）才允许回退；`console` 单参数过大（>1MB）直接中断。
+    - **供应链**：内核下载改为「先校验 SHA256SUMS 再执行」，缺失 SHA256SUMS 默认 fail-closed（`allowUnverifiedKernel`/`TTS_ALLOW_UNVERIFIED_KERNEL=1` 显式放行）；
+      校验通过后写 `.sha256` 边车，缓存复用时复核；Node 下载尝试从同镜像拉 `SHASUMS256.txt` 交给内核校验（缺失时 warn）。
+    - **SFTP 默认校验主机密钥**：未配置 `sshHostKey`/`sshKnownHosts` 时默认使用 `~/.ssh/known_hosts`，文件不存在即拒绝并提示；
+      仅显式 `sshInsecureIgnoreHostKey=true` 才跳过。
+    - **其它**：Web 路由增加 `remoteAddress` 回环校验（非回环且无 `webToken` 拒绝，防 Host 伪造）；
+      `remove` 不再整目录删除被其它任务共享的 `extractDir`；内核敏感头规则改为关键词统一匹配（含 `x-goog-*`/`x-amz-*`/`*token*`/`*secret*` 等）并补 https→http 降级剥离；
+      插件 `chunk_download_resolve` 脱敏正则同步扩展；ED2K 增加符号链接/路径链检查；扩展 hook 限制并发（4）且不继承完整宿主环境变量；
+      NDJSON 长操作并发上限 8、任务总数上限 20000；yt-dlp/扩展解析拒绝以 `-` 开头的 URL（防选项注入）并给 yt-dlp 加 `--`；
+      `ui-log` 单行化防日志注入；扩展保留 scheme 补 `ftpes`；扩展清单读取前先检查大小。
   - **JS resolver 内置 goja 沙箱（2026-12-24）**：
     - `resolver: "js"` 默认不再依赖外部 Node.js：内核内置 **goja** 沙箱直接执行脚本（只注入 `console.log/info/warn/error` 与极简 `process.argv` / `process.env.TTS_RESOLVER_URL` / `process.exit`；
       不提供 `require`/`module`/`exports`/`fs`/网络/定时器/子进程，不暴露宿主环境变量；有 30s 超时、1024 栈深、8MB 输出上限，脚本上限 2MB）。

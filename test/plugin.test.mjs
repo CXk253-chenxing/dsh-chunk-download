@@ -973,3 +973,105 @@ test('JS resolver：无 Node 时首次提示下载，第二次用内置 goja 沙
     await fsp.rm(root, { recursive: true, force: true })
   }
 })
+
+test('JS resolver：默认沙箱不会因脚本 require 自动回退 node（需显式 jsRuntime=node/auto）', async () => {
+  const root = await makeTempDir()
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, {
+    dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), connections: 2, notifyOnComplete: false,
+  })
+  const resolve = tools.get('chunk_download_resolve')
+  try {
+    const nodeScript = path.join(root, 'needs-node.cjs')
+    await fsp.writeFile(nodeScript, `const fs = require('fs')\nconsole.log(JSON.stringify({ url: 'https://example.com/x.bin', name: 'x.bin' }))\n`)
+    // 默认（不传 jsRuntime）→ 仅 goja 沙箱；脚本 require 不能触发回退 → 提示（不执行 node）
+    const need = await resolve.execute({ url: 'https://example.com/x', resolver: 'js', resolverScript: nodeScript })
+    assert.equal(need.ok, false)
+    assert.equal(need.needNode, true)
+    assert.match(need.text, /Node\.js|jsRuntime/)
+    // 显式 jsRuntime=node（测试环境有 node）→ 可以成功
+    const ok = await resolve.execute({ url: 'https://example.com/x', resolver: 'js', jsRuntime: 'node', resolverScript: nodeScript })
+    assert.equal(ok.ok, true)
+    assert.equal(ok.count, 1)
+  } finally {
+    await dispose()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('后处理完成前 waitMs 不返回终态（postProcessing 等待）', async () => {
+  const payload = makePayload(8 * 1024)
+  const server = await startFileServer({ payload })
+  const root = await makeTempDir()
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), connections: 2, notifyOnComplete: false })
+  const download = tools.get('chunk_download')
+  try {
+    const script = path.join(root, 'slow.sh')
+    await fsp.writeFile(script, '#!/bin/sh\nsleep 1\n', { mode: 0o755 })
+    const started = Date.now()
+    const res = await download.execute({
+      url: server.url, filename: 'slow.bin', postScript: script, waitMs: 30000,
+    })
+    const elapsed = Date.now() - started
+    assert.equal(res.ok, true)
+    assert.equal(res.task.status, 'completed')
+    assert.ok(elapsed >= 900, `waitMs 应在后处理完成后才返回（实际 ${elapsed}ms）`)
+    assert.match(String(res.task.postStatus || ''), /脚本执行成功/)
+    assert.equal(res.task.postProcessing, false)
+  } finally {
+    await dispose()
+    await server.close()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('安全：非回环来源请求被拒（防 Host 伪造），回环正常', async () => {
+  const root = await makeTempDir()
+  const { ctx, routes, dispose } = createFakeContext()
+  apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), notifyOnComplete: false })
+  const tasksHandler = routes.get('/chunk-download/tasks')
+  try {
+    const remote = makeMockResponse()
+    await tasksHandler({ method: 'GET', headers: { host: '127.0.0.1:36969' }, socket: { remoteAddress: '10.0.0.5' } }, remote.res)
+    await remote.wait()
+    assert.equal(remote.res.status, 403, '非回环来源伪造 Host 应被拒')
+    const local = makeMockResponse()
+    await tasksHandler({ method: 'GET', headers: { host: '127.0.0.1:36969' }, socket: { remoteAddress: '127.0.0.1' } }, local.res)
+    await local.wait()
+    assert.equal(local.res.status, 200)
+  } finally {
+    await dispose()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('安全：共享 extractDir 时移除一个任务不会删掉另一个任务的文件', async () => {
+  const zipA = makeStoredZip([{ name: 'a.txt', data: 'aaa' }])
+  const zipB = makeStoredZip([{ name: 'b.txt', data: 'bbb' }])
+  const serverA = await startFileServer({ payload: zipA })
+  const serverB = await startFileServer({ payload: zipB })
+  const root = await makeTempDir()
+  const outDir = path.join(root, 'out')
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, { dir: outDir, stateDir: path.join(root, 'state'), connections: 2, notifyOnComplete: false })
+  const download = tools.get('chunk_download')
+  const control = tools.get('chunk_download_control')
+  try {
+    const a = await download.execute({ url: serverA.url, filename: 'a.zip', autoExtract: true, extractDir: 'shared', waitMs: 30000 })
+    const b = await download.execute({ url: serverB.url, filename: 'b.zip', autoExtract: true, extractDir: 'shared', waitMs: 30000 })
+    assert.equal(a.task.extractedOwned, true)
+    assert.equal(b.task.extractedOwned, false)
+    await fsp.access(path.join(outDir, 'shared', 'a.txt'))
+    await fsp.access(path.join(outDir, 'shared', 'b.txt'))
+    // 移除 A（owned=true 的创建者）不应把 shared 整目录删掉（B 还在用）
+    const rm = await control.execute({ id: a.task.id, action: 'remove', deleteFile: true })
+    assert.equal(rm.ok, true)
+    await fsp.access(path.join(outDir, 'shared', 'b.txt'))
+  } finally {
+    await dispose()
+    await serverA.close()
+    await serverB.close()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})

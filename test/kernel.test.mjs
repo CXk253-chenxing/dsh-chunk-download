@@ -3,6 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { ensureKernelBinary, resolveKernelBinary, kernelAssetName, kernelCachePath, platformKey, DEFAULT_KERNEL_VERSION, parseKernelVersion, isKernelVersionCompatible, KernelClient } from '../lib/kernel.js'
 import { makePayload, makeTempDir, startFileServer } from './helpers.mjs'
@@ -126,9 +127,12 @@ test('ensureKernelBinary：默认按 kernelVersion pin 下载（releases/downloa
   const root = await makeTempDir()
   const stateDir = path.join(root, 'state')
   const buf = fakeKernelScript('9.9.9')
+  const sum = createHash('sha256').update(buf).digest('hex')
   let seen = ''
   const fetchImpl = async (url) => {
-    if (String(url).includes('SHA256SUMS')) return { ok: false, status: 404 }
+    if (String(url).includes('SHA256SUMS')) {
+      return { ok: true, status: 200, text: async () => `${sum}  ${kernelAssetName()}\n` }
+    }
     seen = String(url)
     return { ok: true, status: 200, arrayBuffer: async () => buf }
   }

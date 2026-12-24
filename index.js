@@ -571,6 +571,7 @@ export function apply(ctx, config = {}) {
       postStatus: t.postStatus || null,
       extractedDir: t.extractedDir || null,
       extractedOwned: t.extractedOwned === true,
+      postProcessing: t.postProcessing === true,
       seeding: t.seeding === true,
       seedingDone: t.seedingDone === true,
     }
@@ -684,7 +685,14 @@ export function apply(ctx, config = {}) {
     const seen = new Set()
     for (const t of list) {
       const prev = state.tasks.get(t.id) || {}
-      state.tasks.set(t.id, { ...prev, ...t, speed: prev.speed ?? 0 })
+      // 布尔字段用显式 false 覆盖（内核 omitempty 时不带该字段，浅合并会保留上一轮的 true）
+      state.tasks.set(t.id, {
+        ...prev, ...t, speed: prev.speed ?? 0,
+        postProcessing: t.postProcessing === true,
+        seeding: t.seeding === true,
+        seedingDone: t.seedingDone === true,
+        extractedOwned: t.extractedOwned === true,
+      })
       seen.add(t.id)
     }
     for (const id of [...state.tasks.keys()]) if (!seen.has(id)) state.tasks.delete(id)
@@ -848,7 +856,8 @@ export function apply(ctx, config = {}) {
       resolverScript: str(input.resolverScript) || options.resolverScript || undefined,
       resolverCommand: str(input.resolverCommand) || options.resolverCommand || undefined,
       resolverArgs: strList(input.resolverArgs),
-      jsRuntime: enumOf(input.jsRuntime ?? options.jsRuntime, ['auto', 'goja', 'node']),
+      // 默认只用内置 goja 沙箱；只有用户配置了 nodePath 或已通过 install-node 安装了 Node.js 才默认 auto（goja 优先、node 兜底）
+      jsRuntime: enumOf(input.jsRuntime ?? options.jsRuntime ?? ((options.nodePath || state.nodePath) ? 'auto' : undefined), ['auto', 'goja', 'node']),
       nodePath: str(input.nodePath) || options.nodePath || state.nodePath || undefined,
       playlist: bool(input.playlist),
       netdisk: bool(input.netdisk),
@@ -897,7 +906,9 @@ export function apply(ctx, config = {}) {
       await refresh()
       const t = state.tasks.get(id)
       if (!t) throw new Error(`没有这个任务：${id}`)
-      if (TERMINAL.has(t.status)) return { timedOut: false, task: snapshot(t) }
+      // 后处理（解压/脚本/webhook）期间即使 status=completed 也不算终态
+      const terminal = TERMINAL.has(t.status) && !(t.status === 'completed' && t.postProcessing === true)
+      if (terminal) return { timedOut: false, task: snapshot(t) }
       if (Date.now() >= deadline) return { timedOut: true, task: snapshot(t) }
       await new Promise((r) => setTimeout(r, 200))
     }
@@ -975,8 +986,17 @@ export function apply(ctx, config = {}) {
       // 只有 extractedOwned=true（解压时该目录是新建的）才整目录删除；复用预先存在的目录（如 extractDir 指向已有文件夹）
       // 时绝不递归删除，避免误删用户原有文件。
       if (typeof t.extractedDir === 'string' && t.extractedDir) {
-        if (t.extractedOwned === true) targets.push(t.extractedDir)
-        else log('warn', `跳过删除解压目录（非本次新建，避免误删已有文件）：${t.extractedDir}`)
+        const exReal = realResolve(t.extractedDir)
+        const sharedByOther = [...state.tasks.values()].some((other) => other && other.id !== id
+          && typeof other.extractedDir === 'string' && other.extractedDir
+          && realResolve(other.extractedDir) === exReal)
+        if (sharedByOther) {
+          log('warn', `跳过删除解压目录（被其它任务共享，避免误删）：${t.extractedDir}`)
+        } else if (t.extractedOwned === true) {
+          targets.push(t.extractedDir)
+        } else {
+          log('warn', `跳过删除解压目录（非本次新建，避免误删已有文件）：${t.extractedDir}`)
+        }
       }
     }
     const dirReal = realResolve(dir)
@@ -1261,9 +1281,19 @@ export function apply(ctx, config = {}) {
     if (/^::ffff:127(\.\d{1,3}){3}$/.test(hostname)) return true
     return false
   }
+  function isLoopbackAddr(addr) {
+    if (!addr) return false
+    const a = String(addr).replace(/^\[|\]$/g, '').toLowerCase()
+    if (a === '::1' || a === '::ffff:127.0.0.1') return true
+    return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(a)
+  }
   function isTrustedRequest(req) {
     if (!options.webAuth) return true
     const headers = req?.headers || {}
+    // 防 Host 伪造：有 socket 信息时，非回环来源必须带 webToken
+    const remote = req?.socket?.remoteAddress
+    const tokenOk0 = Boolean(options.webToken) && String(headers['x-chunk-download-token'] || headers['X-Chunk-Download-Token'] || '') === options.webToken
+    if (remote && !isLoopbackAddr(remote) && !tokenOk0) return false
     const host = String(headers.host || headers.Host || '').trim()
     if (!host) return false
     const hostname = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase()
@@ -1362,7 +1392,9 @@ export function apply(ctx, config = {}) {
               // 首次写日志时文件还不存在，属正常
               if (error?.code !== 'ENOENT') log('warn', `检查 ui.log 失败：${error?.message ?? error}`)
             }
-            await fsp.appendFile(file, `${new Date().toISOString()} ${body}\n`)
+            // 防日志注入：去掉换行，单行化
+            const safeBody = String(body).replace(/[\r\n]+/g, ' ').slice(0, 4000)
+            await fsp.appendFile(file, `${new Date().toISOString()} ${safeBody}\n`)
           } catch (error) {
             log('warn', `写 ui.log 失败：${error?.message ?? error}`)
           }
@@ -1412,7 +1444,7 @@ export function apply(ctx, config = {}) {
     resolverScript: { type: 'string', description: 'JS 解析脚本路径（node 执行，stdout 输出 JSON：{"url":...} 或 {"entries":[...]} 或数组）' },
     resolverCommand: { type: 'string', description: '自定义解析命令（可执行文件路径，URL 作为最后一个参数传入，stdout 输出 JSON）' },
     resolverArgs: { type: 'array', items: { type: 'string' }, description: '传给解析器的额外参数' },
-    jsRuntime: { type: 'string', enum: ['auto', 'goja', 'node'], description: 'JS 解析运行环境：auto（默认，内置 goja 沙箱优先、node 兜底）/ goja（严格内置沙箱，不需要 Node.js）/ node（外部 Node.js）' },
+    jsRuntime: { type: 'string', enum: ['auto', 'goja', 'node'], description: 'JS 解析运行环境：默认 goja（严格内置沙箱，不需要 Node.js，脚本无法自行回退 node）；node（外部 Node.js）；auto（goja 优先，脚本用到 Node API 时回退 node，需显式指定或已安装 node）' },
     nodePath: { type: 'string', description: '外部 node 可执行文件路径（默认从配置/已下载环境/PATH 找）' },
     playlist: { type: 'boolean', description: '强制按播放列表解析（yt-dlp --yes-playlist）' },
     netdisk: { type: 'boolean', description: '按网盘分享链接解析（配合 resolver）' },
@@ -1674,7 +1706,7 @@ export function apply(ctx, config = {}) {
         resolverPath: { type: 'string', description: 'yt-dlp 路径' },
         resolverScript: { type: 'string', description: 'JS 脚本路径（node）' },
         resolverCommand: { type: 'string', description: '自定义解析命令' },
-        jsRuntime: { type: 'string', enum: ['auto', 'goja', 'node'], description: 'JS 解析运行环境：auto（默认，goja 沙箱优先）/ goja（不需要 Node.js）/ node' },
+        jsRuntime: { type: 'string', enum: ['auto', 'goja', 'node'], description: 'JS 解析运行环境：默认 goja 沙箱；node / auto（auto 允许回退 node，需显式指定或已安装 node）' },
         nodePath: { type: 'string', description: '外部 node 可执行文件路径' },
         playlist: { type: 'boolean', description: '按播放列表解析' },
         netdisk: { type: 'boolean', description: '按网盘链接解析' },
@@ -1707,7 +1739,7 @@ export function apply(ctx, config = {}) {
       const items = Array.isArray(res.items) ? res.items : []
       // 解析器返回的请求头里可能带 Cookie / Authorization 等凭据：工具结果会进对话记录，
       // 这里对敏感头的值脱敏（下载时内核会重新解析并带上真实头，不影响功能）。
-      const SENSITIVE = /^(cookie|set-cookie|authorization|proxy-authorization|x-api-key|x-auth-token|x-access-token|x-session-token|x-csrf-token|x-xsrf-token|x-amz-security-token|x-goog-api-key|x-goog-.*|token|api-key|.*secret.*|.*password.*)$/i
+      const SENSITIVE = /(auth|token|secret|password|passwd|cookie|session|credential|signature|api-key|apikey|private-key)|(^|-)key$/i
       const safeItems = items.map((it) => {
         const out = { ...it }
         if (it.headers && typeof it.headers === 'object') {
