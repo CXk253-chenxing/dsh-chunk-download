@@ -72,6 +72,14 @@
       注意：并发后回执顺序 ≠ 请求顺序，插件已按 `rid` 匹配；不带 `rid` 的旧客户端不要在长操作在途时并发请求。
     - **单 URL 展开出多任务**：`chunk_download` 对「一个 URL 解析/递归出多个任务」现在按批量返回全部任务（之前只等/只报第一个任务，`waitMs` 也只听第一个）；`waitMs` 仅单任务生效。
     - 测试：内核 `go test ./...` 全绿（新增 13 个组合用例）；插件 `npm test` **41 通过 / 1 跳过**（新增 extractedOwned、单 URL 多任务用例）。
+  - **JS resolver 内置 goja 沙箱（2026-12-24）**：
+    - `resolver: "js"` 默认不再依赖外部 Node.js：内核内置 **goja** 沙箱直接执行脚本（只注入 `console.log/info/warn/error` 与极简 `process.argv` / `process.env.TTS_RESOLVER_URL` / `process.exit`；
+      不提供 `require`/`module`/`exports`/`fs`/网络/定时器/子进程，不暴露宿主环境变量；有 30s 超时、1024 栈深、8MB 输出上限，脚本上限 2MB）。
+    - `jsRuntime` 选项：`auto`（默认，goja 优先；脚本用到 Node API 时若本机有 node 则回退 node）/ `goja`（仅内置沙箱）/ `node`（仅外部 node）；`nodePath` 可指定 node 可执行文件。
+    - **首次使用提示**：`resolver: "js"` 且当前没有 Node.js 时，首次调用会返回 `needNode: true` 提示是否下载 Node.js 环境（状态落盘 `node-prompt.json`，只提示一次）；
+      用户确认后调用 `chunk_download_control {action:"install-node"}` 下载 Node.js（走内核下载 + 自动解压 tar.xz/tar.gz/zip 到 `~/.dsh/chunk-download/node/`，约 30MB；默认 `nodeDownloadBase` 可换镜像）；
+      `chunk_download_control {action:"node-status"}` 查看 Node.js 是否可用。
+    - 脚本确实需要 Node API 且没有 node 时，内核返回 `NEED_NODE:` 错误，插件转成可读提示（不再静默失败）；带 `jsRuntime:"goja"` 可直接使用内置沙箱不再提示。
   - **启动路径加固（2026-12-24 第三轮自查：插件启动慢 / 无原因卡住）**：
     - **去掉启动路径上的同步阻塞**：`kernelVersionOf()` 由 `spawnSync` 改为异步 `spawn`（5s 超时）。
       以前它在 `apply → initKernel → ensureKernelBinary` 里同步执行，Android/proot 下 exec 20MB Go 二进制偶尔很慢时会冻结整个 Node 事件循环（最多 10s），

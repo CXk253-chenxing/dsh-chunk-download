@@ -44,6 +44,7 @@ const PROMPT_TEXT = [
   '不要用 curl 硬下大文件，`web_fetch` 只用于读网页/API 文本，不能下二进制。',
   '- 新建：`chunk_download {url | urls[], dir?, filename?, connections?, speedLimit?, checksum?, sha256?, mirrors?, autoMirror?, timeoutMs?, cleanupOnFailure?, btFiles?, btSeed?, maxBandwidth?, export?, waitMs?}`',
   '- 视频页 / 播放列表 / 网盘分享：`chunk_download {url, resolver: "auto"|"ytdlp"|"js"|"command", playlist?, netdisk?, resolverScript?, resolverCommand?}`（解析后仍交给内核下载）；只解析不下载用 `chunk_download_resolve {url, ...}`',
+  '- JS 解析脚本默认由内核内置 goja 沙箱执行（不需要 Node.js；只提供 console.log 与 process.argv / process.env.TTS_RESOLVER_URL）；脚本需要 Node API（require/fetch 等）时用 `jsRuntime: "node"`，没有 Node.js 时按提示调用 `chunk_download_control {action:"install-node"}` 下载；`chunk_download_control {action:"node-status"}` 可查状态',
   '- FTP 目录树 / 网页递归：`chunk_download {url, recursive: true, maxDepth?, maxFiles?, includePattern?, excludePattern?}`；FTPES 自签证书加 `ftpsInsecure: true`',
   '- BT 管理：`trackers?`（自定义 tracker）、`trackerSubscriptions?`（订阅地址）、`autoSeed?`（下完转后台做种）；统计用 `chunk_download_bt {id?, detail?}`',
   '- 下载后处理：`autoExtract?`（zip/7z/rar/tar*）、`extractDir?`、`extractDelete?`、`category?` / `autoClassify?`、`postScript?`（本地脚本，文件路径作 argv[1]）、`webhooks?`（POST JSON）',
@@ -114,6 +115,13 @@ function resolveOptions(config = {}) {
     category: str('category', ''),
     postScript: str('postScript', ''),
     webhooks: list('webhooks'),
+    // JS resolver：默认内置 goja 沙箱（不依赖 node）；auto=goja 优先、node 兜底；goja/node 强制
+    jsRuntime: str('jsRuntime', ''),
+    nodePath: str('nodePath', ''),
+    nodeVersion: str('nodeVersion', 'v22.14.0'),
+    nodeDownloadBase: str('nodeDownloadBase', 'https://nodejs.org/dist'),
+    // 生态扩展清单（内核 --extension）：JSON 文件路径列表
+    extensions: list('extensions'),
   }
 }
 
@@ -241,6 +249,7 @@ export function apply(ctx, config = {}) {
   if (options.autoResume) serveArgs.push('--resume')
   for (const prefix of options.mirrorPrefixes) serveArgs.push('--mirror-prefix', prefix)
   for (const host of options.overseasHosts) serveArgs.push('--overseas-host', host)
+  for (const ext of options.extensions) serveArgs.push('--extension', ext)
 
   /** 运行期状态（内核事件/列表的缓存 + 插件级隐藏/导出记录）。 */
   const state = {
@@ -251,6 +260,8 @@ export function apply(ctx, config = {}) {
     exportErrors: new Map(),
     globalRate: options.speedLimit,
     listError: '',
+    nodePath: '',
+    nodePrompted: false,
   }
   const terminalTimers = new Map()
 
@@ -270,6 +281,109 @@ export function apply(ctx, config = {}) {
     } catch (error) {
       log('warn', `保存 hidden.json 失败：${error?.message ?? error}`)
     }
+  }
+
+  // ---------------- Node.js 环境（JS resolver 的可选完整运行时） ----------------
+  const nodeStateFile = path.join(options.stateDir, 'node.json')
+  const nodePromptFile = path.join(options.stateDir, 'node-prompt.json')
+  try {
+    const saved = JSON.parse(fs.readFileSync(nodeStateFile, 'utf8'))
+    if (saved && typeof saved.path === 'string' && saved.path.trim()) state.nodePath = saved.path.trim()
+  } catch (error) {
+    if (error?.code !== 'ENOENT') log('warn', `读取 node.json 失败（忽略）：${error?.message ?? error}`)
+  }
+  try {
+    const saved = JSON.parse(fs.readFileSync(nodePromptFile, 'utf8'))
+    if (saved && saved.prompted === true) state.nodePrompted = true
+  } catch (error) {
+    if (error?.code !== 'ENOENT') log('warn', `读取 node-prompt.json 失败（忽略）：${error?.message ?? error}`)
+  }
+  function persistNodePrompt() {
+    try {
+      fs.mkdirSync(options.stateDir, { recursive: true })
+      fsp.writeFile(nodePromptFile, JSON.stringify({ prompted: true, at: new Date().toISOString() })).catch((error) => log('warn', `写入 node-prompt.json 失败：${error?.message ?? error}`))
+    } catch (error) {
+      log('warn', `保存 node-prompt.json 失败：${error?.message ?? error}`)
+    }
+  }
+  /** 找可用的 Node.js 可执行文件：配置 nodePath → 环境变量 TTS_NODE → 已下载的 node → PATH。 */
+  function resolveNodeBinary() {
+    const exe = process.platform === 'win32' ? 'node.exe' : 'node'
+    const candidates = [options.nodePath, process.env.TTS_NODE, state.nodePath].filter((p) => typeof p === 'string' && p.trim())
+    for (const c of candidates) {
+      try {
+        fs.accessSync(c, fs.constants.X_OK)
+        return c
+      } catch (error) {
+        if (error?.code !== 'ENOENT') log('warn', `node 候选不可用（${c}）：${error?.message ?? error}`)
+      }
+    }
+    for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+      if (!dir) continue
+      const p = path.join(dir, exe)
+      try {
+        fs.accessSync(p, fs.constants.X_OK)
+        return p
+      } catch { /* 该 PATH 目录没有 node，继续找 */ }
+    }
+    return ''
+  }
+  /** 取 node 版本号（异步，拿不到返回 ''）。 */
+  function nodeVersionOf(bin) {
+    return new Promise((resolve) => {
+      if (!bin) { resolve(''); return }
+      let out = ''
+      let done = false
+      let child = null
+      let timer = null
+      const finish = (v) => {
+        if (done) return
+        done = true
+        if (timer) clearTimeout(timer)
+        resolve(v)
+      }
+      timer = setTimeout(() => {
+        try { child?.kill('SIGKILL') } catch (error) { if (error?.code !== 'ESRCH') log('warn', `结束 node 探测失败：${error?.message ?? error}`) }
+        finish('')
+      }, 5000)
+      timer.unref?.()
+      try {
+        child = spawn(bin, ['--version'], { stdio: ['ignore', 'pipe', 'pipe'] })
+      } catch {
+        finish('')
+        return
+      }
+      child.stdout.on('data', (d) => { out += d })
+      child.stderr.on('data', (d) => { out += d })
+      child.on('error', () => finish(''))
+      child.on('close', (code) => finish(code === 0 ? String(out).trim() : ''))
+    })
+  }
+  /** 首次使用 JS resolver 且没有 Node.js 时提示用户是否下载（只提示一次，落盘记录）。 */
+  function jsNodeGate(input = {}) {
+    const resolver = String(input.resolver ?? options.resolver ?? '').toLowerCase()
+    if (resolver !== 'js') return ''
+    const rt = String(input.jsRuntime ?? options.jsRuntime ?? 'auto').toLowerCase()
+    if (rt === 'goja') return ''
+    if (resolveNodeBinary()) return ''
+    if (state.nodePrompted) return ''
+    state.nodePrompted = true
+    persistNodePrompt()
+    return [
+      '当前环境未检测到 Node.js。',
+      'JS 解析脚本默认用内核内置的 goja 沙箱运行（严格沙箱：无网络/文件系统，只提供 console.log 与 process.argv / process.env.TTS_RESOLVER_URL）。',
+      '如果脚本需要 Node API（require / fetch / setTimeout / fs 等），需要 Node.js 环境。是否下载 Node.js 环境？',
+      '  · 需要：调用 chunk_download_control {action:"install-node"}（下载到 ~/.dsh/chunk-download/node/，约 30MB）',
+      '  · 不需要：带 jsRuntime:"goja" 重新调用（直接用内置沙箱，不再提示）',
+    ].join('\n')
+  }
+  /** 内核返回 NEED_NODE 时的统一提示。 */
+  function needNodeText(detail = '') {
+    return [
+      'JS 解析脚本使用了内置 goja 沙箱不支持的 Node API，且当前环境未检测到 Node.js。',
+      detail ? `原因：${String(detail).slice(0, 400)}` : '',
+      '可以下载 Node.js 环境：调用 chunk_download_control {action:"install-node"}（约 30MB），或改写脚本只用 console.log / process.argv / process.env.TTS_RESOLVER_URL。',
+    ].filter(Boolean).join('\n')
   }
 
   // 内核客户端：懒初始化。找不到内置/配置的内核时，会从 tts-kernel 的 GitHub Release 自动下载并缓存。
@@ -733,6 +847,8 @@ export function apply(ctx, config = {}) {
       resolverScript: str(input.resolverScript) || options.resolverScript || undefined,
       resolverCommand: str(input.resolverCommand) || options.resolverCommand || undefined,
       resolverArgs: strList(input.resolverArgs),
+      jsRuntime: enumOf(input.jsRuntime ?? options.jsRuntime, ['auto', 'goja', 'node']),
+      nodePath: str(input.nodePath) || options.nodePath || state.nodePath || undefined,
       playlist: bool(input.playlist),
       netdisk: bool(input.netdisk),
       recursive: bool(input.recursive),
@@ -812,7 +928,11 @@ export function apply(ctx, config = {}) {
     const opts = buildOptions(input)
     const k = await getKernel()
     const res = await k.request({ op: 'add', urls, options: opts }, 120000)
-    if (res.ev !== 'added') throw new Error(res.message || '创建任务失败')
+    if (res.ev !== 'added') {
+      const msg = String(res.message || '创建任务失败')
+      if (/NEED_NODE/.test(msg)) throw new Error(needNodeText(msg))
+      throw new Error(msg)
+    }
     const ids = Array.isArray(res.ids) && res.ids.length ? res.ids : [res.id]
     for (const id of ids) {
       state.hidden.delete(id)
@@ -866,6 +986,80 @@ export function apply(ctx, config = {}) {
       }
       await fsp.rm(p, { force: true, recursive: true }).catch((error) => log('warn', `删除文件失败：${p}：${error?.message ?? error}`))
     }
+  }
+
+  /** 下载并安装 Node.js 运行时到 <stateDir>/node（用内核下载 + 自动解压，支持 tar.xz/tar.gz/zip）。 */
+  async function installNodeRuntime() {
+    const existing = resolveNodeBinary()
+    if (existing) {
+      const ver = await nodeVersionOf(existing)
+      return { ok: true, nodePath: existing, version: ver || null, text: `Node.js 已可用：${existing}${ver ? '（' + ver + '）' : ''}` }
+    }
+    const version = String(options.nodeVersion || 'v22.14.0').trim()
+    const plat = process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'darwin' : 'linux'
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
+    const ext = process.platform === 'win32' ? 'zip' : (process.platform === 'linux' ? 'tar.xz' : 'tar.gz')
+    const stem = `node-${version}-${plat}-${arch}`
+    const asset = `${stem}.${ext}`
+    const dir = path.join(options.stateDir, 'node')
+    const bases = [...new Set([
+      String(options.nodeDownloadBase || 'https://nodejs.org/dist').replace(/\/+$/, ''),
+      'https://npmmirror.com/mirrors/node',
+    ])]
+    await fsp.mkdir(dir, { recursive: true })
+    const k = await getKernel()
+    const errors = []
+    for (const base of bases) {
+      const url = `${base}/${version}/${asset}`
+      let id = ''
+      try {
+        const res = await k.request({ op: 'add', urls: [url], options: { dir, name: asset, resolver: 'none', autoExtract: true, extractDelete: true, connections: 4 } }, 120000)
+        if (res.ev !== 'added') throw new Error(res.message || '创建下载任务失败')
+        id = Array.isArray(res.ids) && res.ids.length ? res.ids[0] : res.id
+        state.hidden.add(id)
+        await refresh()
+        const result = await waitTask(id, 300000)
+        if (result.timedOut) throw new Error('下载 Node.js 超时（300s）')
+        if (result.task.status !== 'completed') throw new Error(result.task.error || `任务状态 ${result.task.status}`)
+        const exe = process.platform === 'win32' ? 'node.exe' : 'node'
+        const candidates = []
+        const ex = result.task.extractedDir || path.join(dir, stem)
+        candidates.push(process.platform === 'win32' ? path.join(ex, exe) : path.join(ex, 'bin', exe))
+        candidates.push(path.join(dir, stem, exe))
+        let bin = ''
+        for (const c of candidates) {
+          try {
+            await fsp.access(c)
+            bin = c
+            break
+          } catch { /* 继续找下一个候选 */ }
+        }
+        if (!bin) {
+          // 兜底：扫描一级子目录
+          const entries = await fsp.readdir(dir, { withFileTypes: true })
+          for (const e of entries) {
+            if (!e.isDirectory()) continue
+            const c = process.platform === 'win32' ? path.join(dir, e.name, exe) : path.join(dir, e.name, 'bin', exe)
+            try {
+              await fsp.access(c)
+              bin = c
+              break
+            } catch { /* 继续 */ }
+          }
+        }
+        if (!bin) throw new Error('解压后未找到 node 可执行文件')
+        await fsp.chmod(bin, 0o755).catch((error) => log('warn', `设置 node 可执行权限失败：${error?.message ?? error}`))
+        state.nodePath = bin
+        await fsp.writeFile(nodeStateFile, JSON.stringify({ path: bin, version, at: new Date().toISOString() }), 'utf8').catch((error) => log('warn', `写入 node.json 失败：${error?.message ?? error}`))
+        await k.request({ op: 'remove', id }, 15000).catch(() => null)
+        const ver = await nodeVersionOf(bin)
+        return { ok: true, nodePath: bin, version: ver || version, text: `Node.js 已安装：${bin}${ver ? '（' + ver + '）' : ''}` }
+      } catch (error) {
+        errors.push(`${url}: ${error?.message ?? error}`)
+        if (id) await k.request({ op: 'remove', id }, 15000).catch(() => null)
+      }
+    }
+    throw new Error(`下载 Node.js 环境失败：${errors.join(' | ').slice(0, 600)}`)
   }
 
   /** 统一控制入口：工具和 HTTP 路由共用。 */
@@ -969,6 +1163,20 @@ export function apply(ctx, config = {}) {
         const tasks = visibleSnapshotsSorted(30)
         return { ok: true, cleared, tasks, summary: summaryOf(tasks) }
       }
+      case 'node-status': {
+        const bin = resolveNodeBinary()
+        const version = bin ? await nodeVersionOf(bin) : ''
+        return {
+          ok: true,
+          available: Boolean(bin),
+          nodePath: bin || null,
+          version: version || null,
+          text: bin ? `Node.js 可用：${bin}${version ? '（' + version + '）' : ''}` : '未检测到 Node.js（JS 解析默认使用内核内置 goja 沙箱；需要 Node API 时可调用 install-node 下载）',
+        }
+      }
+      case 'install-node': {
+        return await installNodeRuntime()
+      }
       case 'limit': {
         const value = Math.max(0, Math.trunc(Number(rate) || 0))
         const res = await k.request({ op: 'limit', rate: value }, 8000)
@@ -977,7 +1185,7 @@ export function apply(ctx, config = {}) {
         return { ok: true, rate: value }
       }
       default:
-        throw new Error(`不认识的动作：${action}（可用 pause/resume/retry/cancel/remove/export/pauseAll/resumeAll/clear/limit）`)
+        throw new Error(`不认识的动作：${action}（可用 pause/resume/retry/cancel/remove/export/pauseAll/resumeAll/clear/limit/node-status/install-node）`)
     }
   }
 
@@ -1185,6 +1393,8 @@ export function apply(ctx, config = {}) {
     resolverScript: { type: 'string', description: 'JS 解析脚本路径（node 执行，stdout 输出 JSON：{"url":...} 或 {"entries":[...]} 或数组）' },
     resolverCommand: { type: 'string', description: '自定义解析命令（可执行文件路径，URL 作为最后一个参数传入，stdout 输出 JSON）' },
     resolverArgs: { type: 'array', items: { type: 'string' }, description: '传给解析器的额外参数' },
+    jsRuntime: { type: 'string', enum: ['auto', 'goja', 'node'], description: 'JS 解析运行环境：auto（默认，内置 goja 沙箱优先、node 兜底）/ goja（严格内置沙箱，不需要 Node.js）/ node（外部 Node.js）' },
+    nodePath: { type: 'string', description: '外部 node 可执行文件路径（默认从配置/已下载环境/PATH 找）' },
     playlist: { type: 'boolean', description: '强制按播放列表解析（yt-dlp --yes-playlist）' },
     netdisk: { type: 'boolean', description: '按网盘分享链接解析（配合 resolver）' },
     recursive: { type: 'boolean', description: '递归下载：展开 HTTP 页面链接 / FTP 目录树' },
@@ -1230,6 +1440,8 @@ export function apply(ctx, config = {}) {
       if (urls.length === 0) throw new Error('需要 url 或 urls（至少一条下载地址）')
       if (urls.length > 50) throw new Error(`一次最多 50 条，收到 ${urls.length} 条`)
 
+      const nodeGate = jsNodeGate(args)
+      if (nodeGate) return { ok: false, needNode: true, text: nodeGate }
       const added = await addTasks({ ...args, url: undefined, urls: urls.length === 1 ? undefined : urls, ...(urls.length === 1 ? { url: urls[0] } : {}) })
       const ids = added.ids
       const tasks = ids.map((id) => state.tasks.get(id)).filter(Boolean)
@@ -1326,7 +1538,8 @@ export function apply(ctx, config = {}) {
     description: [
       '控制下载任务：',
       'pause 暂停 / resume 恢复 / cancel 取消（默认删 .part）/ retry 重试失败或取消的任务 / remove 删除任务记录（默认连文件一起删）/ export 送进手机；',
-      'pauseAll 全部暂停 / resumeAll 全部恢复 / clear 清理已结束记录（不删文件）/ limit 设置全局限速（rate 字节/秒，0 不限）。',
+      'pauseAll 全部暂停 / resumeAll 全部恢复 / clear 清理已结束记录（不删文件）/ limit 设置全局限速（rate 字节/秒，0 不限）；',
+      'node-status 查看 Node.js 环境是否可用 / install-node 下载安装 Node.js 运行时（JS resolver 需要 Node API 时用，约 30MB）。',
     ].join(' '),
     parameters: {
       type: 'object',
@@ -1334,7 +1547,7 @@ export function apply(ctx, config = {}) {
         id: { type: 'string', description: '任务 id（pauseAll/resumeAll/clear/limit 时可省略）' },
         action: {
           type: 'string',
-          enum: ['pause', 'resume', 'retry', 'cancel', 'remove', 'export', 'pauseAll', 'resumeAll', 'clear', 'limit'],
+          enum: ['pause', 'resume', 'retry', 'cancel', 'remove', 'export', 'pauseAll', 'resumeAll', 'clear', 'limit', 'node-status', 'install-node'],
           description: '要执行的动作',
         },
         deleteFile: { type: 'boolean', description: 'cancel 时删 .part；remove 时连文件一起删（默认 true）' },
@@ -1356,6 +1569,7 @@ export function apply(ctx, config = {}) {
         return { ...payload, text: formatTaskList(payload.tasks, { summary: payload.summary }) }
       }
       if (action === 'remove') return { ...payload, text: `已删除任务记录 ${args.id}${args.deleteFile !== false ? '（含文件）' : ''}` }
+      if (action === 'node-status' || action === 'install-node') return { ...payload, text: payload.text || (payload.ok ? '完成' : '失败') }
       if (action === 'limit') return { ...payload, text: payload.rate > 0 ? `全局限速已设为 ${formatSpeed(payload.rate)}` : '已取消全局限速' }
       if (payload.task) return { ...payload, text: formatTaskBlock(payload.task) }
       return { ...payload, text: `已完成操作：${action}` }
@@ -1441,6 +1655,8 @@ export function apply(ctx, config = {}) {
         resolverPath: { type: 'string', description: 'yt-dlp 路径' },
         resolverScript: { type: 'string', description: 'JS 脚本路径（node）' },
         resolverCommand: { type: 'string', description: '自定义解析命令' },
+        jsRuntime: { type: 'string', enum: ['auto', 'goja', 'node'], description: 'JS 解析运行环境：auto（默认，goja 沙箱优先）/ goja（不需要 Node.js）/ node' },
+        nodePath: { type: 'string', description: '外部 node 可执行文件路径' },
         playlist: { type: 'boolean', description: '按播放列表解析' },
         netdisk: { type: 'boolean', description: '按网盘链接解析' },
         recursive: { type: 'boolean', description: '递归展开网页链接 / FTP 目录树' },
@@ -1458,11 +1674,17 @@ export function apply(ctx, config = {}) {
     async execute(args = {}) {
       const url = String(args.url ?? '').trim()
       if (!url) throw new Error('需要 url')
+      const nodeGate = jsNodeGate(args)
+      if (nodeGate) return { ok: false, needNode: true, text: nodeGate }
       const opts = buildOptions(args)
       delete opts.dir
       const k = await getKernel()
       const res = await k.request({ op: 'resolve', url, options: opts }, 130000)
-      if (res.ev !== 'resolved') throw new Error(res.message || '解析失败')
+      if (res.ev !== 'resolved') {
+        const msg = String(res.message || '解析失败')
+        if (/NEED_NODE/.test(msg)) return { ok: false, needNode: true, text: needNodeText(msg) }
+        throw new Error(msg)
+      }
       const items = Array.isArray(res.items) ? res.items : []
       // 解析器返回的请求头里可能带 Cookie / Authorization 等凭据：工具结果会进对话记录，
       // 这里对敏感头的值脱敏（下载时内核会重新解析并带上真实头，不影响功能）。
@@ -1486,6 +1708,9 @@ export function apply(ctx, config = {}) {
       if (items.length > 50) lines.push(`  … 还有 ${items.length - 50} 条`)
       if (items.length === 0) lines.push('  （没有解析到可用链接；可能是直链、解析器未命中，或该链接需要显式指定 resolver）')
       if (redacted) lines.push('  （部分敏感请求头已脱敏；用 chunk_download 带同样的 resolver 参数下载时内核会自动带上真实请求头）')
+      if (String(args.resolver ?? options.resolver ?? '').toLowerCase() === 'js' && !resolveNodeBinary()) {
+        lines.push('  （当前未安装 Node.js：本次由内核内置 goja 沙箱执行；需要 Node API 可调用 chunk_download_control {action:"install-node"}）')
+      }
       return { ok: true, count: safeItems.length, items: safeItems, text: lines.join('\n') }
     },
   })

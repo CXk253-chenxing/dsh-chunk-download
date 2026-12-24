@@ -142,13 +142,13 @@ test('插件注册：八个工具 + 合法 schema + 系统提示词', async () =
     for (const key of ['url', 'urls', 'sha256', 'checksum', 'dir', 'connections', 'waitMs', 'mirrors', 'autoMirror', 'httpMode', 'btFiles', 'ed2kServers']) {
       assert.ok(downloadSchema.properties[key], `缺少参数 ${key}`)
     }
-    for (const key of ['resolver', 'resolverScript', 'recursive', 'trackers', 'trackerSubscriptions', 'autoSeed', 'autoExtract', 'category', 'autoClassify', 'postScript', 'webhooks', 'githubMirror', 'muxMode', 'ftpsInsecure']) {
+    for (const key of ['resolver', 'resolverScript', 'jsRuntime', 'nodePath', 'recursive', 'trackers', 'trackerSubscriptions', 'autoSeed', 'autoExtract', 'category', 'autoClassify', 'postScript', 'webhooks', 'githubMirror', 'muxMode', 'ftpsInsecure']) {
       assert.ok(downloadSchema.properties[key], `缺少 0.6.0 新参数 ${key}`)
     }
     assert.equal(downloadSchema.properties.resolver.enum.includes('ytdlp'), true)
     assert.equal(downloadSchema.properties.muxMode.enum.includes('purego'), true)
     assert.deepEqual(tools.get('chunk_download_control').parameters.properties.action.enum, [
-      'pause', 'resume', 'retry', 'cancel', 'remove', 'export', 'pauseAll', 'resumeAll', 'clear', 'limit',
+      'pause', 'resume', 'retry', 'cancel', 'remove', 'export', 'pauseAll', 'resumeAll', 'clear', 'limit', 'node-status', 'install-node',
     ])
 
     assert.equal(promptSections.length, 1, '应注入一段"优先用本插件下载"的系统提示')
@@ -905,6 +905,71 @@ test('0.6.0：单个 URL 解析/递归出多个任务时按批量返回（不再
   } finally {
     await dispose()
     await new Promise((resolve) => server.close(resolve))
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('JS resolver：无 Node 时首次提示下载，第二次用内置 goja 沙箱解析（不需要 node）', async () => {
+  const payload = makePayload(16 * 1024)
+  const server = await startFileServer({ payload })
+  const root = await makeTempDir()
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, {
+    dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), connections: 2, notifyOnComplete: false,
+  })
+  const resolve = tools.get('chunk_download_resolve')
+  const control = tools.get('chunk_download_control')
+  const download = tools.get('chunk_download')
+  const wait = tools.get('chunk_download_wait')
+  const oldPath = process.env.PATH
+  process.env.PATH = '' // 模拟环境里没有 Node.js
+  try {
+    const scriptPath = path.join(root, 'goja.mjs')
+    // 只用 console.log + process.argv：goja 沙箱可直接执行
+    await fsp.writeFile(scriptPath, `console.log(JSON.stringify({ url: ${JSON.stringify(server.url)}, name: 'goja.bin' }))\n`)
+    const url = 'https://share.example.invalid/v/1'
+
+    // 1) 首次使用：没有 node → 返回 needNode 提示，不执行
+    const first = await resolve.execute({ url, resolver: 'js', resolverScript: scriptPath })
+    assert.equal(first.ok, false)
+    assert.equal(first.needNode, true)
+    assert.match(first.text, /Node\.js/)
+    assert.match(first.text, /install-node/)
+    // 提示状态落盘
+    const promptFile = path.join(root, 'state', 'node-prompt.json')
+    const saved = JSON.parse(await fsp.readFile(promptFile, 'utf8'))
+    assert.equal(saved.prompted, true)
+
+    // 2) 第二次（同一 stateDir，已提示过）→ 直接用 goja 沙箱解析成功
+    const second = await resolve.execute({ url, resolver: 'js', resolverScript: scriptPath })
+    assert.equal(second.ok, true)
+    assert.equal(second.count, 1)
+    assert.equal(second.items[0].url, server.url)
+    assert.match(second.text, /goja/)
+
+    // 3) 用 goja 沙箱直接下载（chunk_download 同样跳过提示）
+    const started = await download.execute({ url, resolver: 'js', resolverScript: scriptPath, waitMs: 30000 })
+    assert.equal(started.ok, true)
+    assert.equal(started.task.status, 'completed')
+    const file = await fsp.readFile(path.join(root, 'out', 'goja.bin'))
+    assert.equal(sha256(file), sha256(payload))
+
+    // 4) 脚本需要 Node API 且没有 node → NEED_NODE → 提示（而不是静默失败）
+    const nodeScript = path.join(root, 'nodeapi.mjs')
+    await fsp.writeFile(nodeScript, `const fs = require('fs')\nconsole.log(JSON.stringify({ url: ${JSON.stringify(server.url)}, name: 'x.bin' }))\n`)
+    const need = await resolve.execute({ url, resolver: 'js', jsRuntime: 'node', resolverScript: nodeScript })
+    assert.equal(need.ok, false)
+    assert.equal(need.needNode, true)
+    assert.match(need.text, /Node\.js|install-node/)
+    await wait.execute({ id: started.task.id, timeoutMs: 2000 }).catch(() => {})
+  } finally {
+    process.env.PATH = oldPath
+    // 环境恢复后 node-status 应报告可用
+    const status = await control.execute({ action: 'node-status' })
+    assert.equal(status.ok, true)
+    assert.equal(status.available, true)
+    await dispose()
+    await server.close()
     await fsp.rm(root, { recursive: true, force: true })
   }
 })
