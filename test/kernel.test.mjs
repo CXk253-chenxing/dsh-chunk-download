@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { ensureKernelBinary, resolveKernelBinary, kernelAssetName, kernelCachePath, platformKey, DEFAULT_KERNEL_VERSION, parseKernelVersion, isKernelVersionCompatible } from '../lib/kernel.js'
+import { ensureKernelBinary, resolveKernelBinary, kernelAssetName, kernelCachePath, platformKey, DEFAULT_KERNEL_VERSION, parseKernelVersion, isKernelVersionCompatible, KernelClient } from '../lib/kernel.js'
 import { makePayload, makeTempDir, startFileServer } from './helpers.mjs'
 
 /** 生成一个 >1MB 的可执行假内核（打印指定版本），用于下载/缓存/版本校验测试。 */
@@ -193,5 +193,166 @@ test('ensureKernelBinary：找到兼容内核就复用（同系列非破坏性�
     assert.ok(seen.includes('/tts-kernel-'), `应尝试下载：${seen}`)
   } finally {
     await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+// ---------------------------------------------------------------------------
+// KernelClient 回执匹配（插件 ↔ 内核协议的关键不变量）：
+//  - 内核 0.6.0+ 在回执里回显 rid → 插件按 rid 精确匹配；
+//  - 旧内核不回 rid → 退回 FIFO，已超时的槽吃掉自己的迟到回执；
+//  - 无论哪种，迟到/多余的回执都不能错配给后续请求（曾导致 list 收到 error → 界面任务被清空），
+//    拿不到列表时 list() 必须返回 null（调用方保留缓存）而不是 []。
+// ---------------------------------------------------------------------------
+
+/** 假内核：读 stdin 的 NDJSON 请求，按 op 决定回执时机；默认回显 rid。 */
+function fakeServeScript() {
+  return `#!/usr/bin/env node
+const delays = { list: Number(process.env.FAKE_LIST_DELAY_MS || 0) }
+const noReply = new Set(String(process.env.FAKE_NO_REPLY || '').split(',').filter(Boolean))
+const noRid = process.env.FAKE_NO_RID === '1'
+let buf = ''
+let chain = Promise.resolve()
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (chunk) => {
+  buf += chunk
+  let i
+  while ((i = buf.indexOf('\\n')) >= 0) {
+    const line = buf.slice(0, i).trim()
+    buf = buf.slice(i + 1)
+    if (!line) continue
+    const req = JSON.parse(line)
+    if (noReply.has(req.op)) continue
+    if (process.env.FAKE_REJECT_RID === '1' && req.rid) {
+      chain = chain.then(() => new Promise((resolve) => setTimeout(() => {
+        process.stdout.write(JSON.stringify({ ev: 'error', message: 'unknown field "rid"：NDJSON 只接受 op/id/url/urls/rate/options/detail' }) + '\\n')
+        resolve()
+      }, 0)))
+      continue
+    }
+    const reply = () => {
+      const rid = noRid ? {} : { rid: req.rid }
+      if (req.op === 'list') process.stdout.write(JSON.stringify({ ev: 'list', tasks: [{ id: 'dl_1', status: 'completed' }], ...rid }) + '\\n')
+      else if (req.op === 'add') process.stdout.write(JSON.stringify({ ev: 'added', id: 'dl_new', ids: ['dl_new'], failed: [], errors: [], ...rid }) + '\\n')
+      else process.stdout.write(JSON.stringify({ ev: 'ok', op: req.op, id: req.id, ...rid }) + '\\n')
+    }
+    // 模拟真实内核的串行处理：回执严格按请求顺序发出（每条可带自己的处理耗时）
+    const d = delays[req.op] || 0
+    chain = chain.then(() => new Promise((resolve) => setTimeout(() => { reply(); resolve() }, d)))
+  }
+})
+`
+}
+
+async function startFakeKernelClient(env = {}) {
+  const root = await makeTempDir()
+  const bin = path.join(root, 'fake-kernel')
+  await fsp.writeFile(bin, fakeServeScript(), { mode: 0o755 })
+  const events = []
+  const logs = []
+  const client = new KernelClient({
+    binary: bin,
+    stateDir: path.join(root, 'state'),
+    onEvent: (ev) => events.push(ev),
+    log: (level, msg) => logs.push(`${level}: ${msg}`),
+    listTimeoutMs: 300,
+  })
+  const prev = {}
+  for (const [k, v] of Object.entries(env)) { prev[k] = process.env[k]; process.env[k] = v }
+  client.start()
+  return {
+    client,
+    events,
+    logs,
+    async cleanup() {
+      await client.stop()
+      for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+      await fsp.rm(root, { recursive: true, force: true })
+    },
+  }
+}
+
+test('KernelClient（rid）：超时请求的迟到回执按 rid 丢弃，不会错配给后续请求', async (t) => {
+  if (process.platform === 'win32') return t.skip('需要可执行的 shebang 脚本')
+  const { client, logs, cleanup } = await startFakeKernelClient({ FAKE_LIST_DELAY_MS: '600' })
+  try {
+    const first = await client.request({ op: 'list' }, 300)
+    assert.equal(first.ev, 'timeout')
+    const second = await client.request({ op: 'pause', id: 'dl_1' }, 5000)
+    assert.equal(second.ev, 'ok')
+    assert.equal(second.op, 'pause', '必须拿到自己的回执，而不是上面那条迟到的 list')
+    assert.equal(second.id, 'dl_1')
+    await new Promise((r) => setTimeout(r, 700)) // 等迟到的 list 回执到达并被丢弃
+    assert.ok(logs.some((l) => /丢弃迟到回执/.test(l)), `应记录迟到回执被丢弃：${JSON.stringify(logs)}`)
+    const third = await client.request({ op: 'resume', id: 'dl_1' }, 5000)
+    assert.equal(third.op, 'resume')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('KernelClient（旧内核无 rid）：退回 FIFO，超时槽吃掉自己的迟到回执', async (t) => {
+  if (process.platform === 'win32') return t.skip('需要可执行的 shebang 脚本')
+  const { client, cleanup } = await startFakeKernelClient({ FAKE_LIST_DELAY_MS: '600', FAKE_NO_RID: '1' })
+  try {
+    const first = await client.request({ op: 'list' }, 300)
+    assert.equal(first.ev, 'timeout')
+    const second = await client.request({ op: 'pause', id: 'dl_1' }, 5000)
+    assert.equal(second.ev, 'ok')
+    assert.equal(second.op, 'pause')
+    const third = await client.request({ op: 'cancel', id: 'dl_1' }, 5000)
+    assert.equal(third.op, 'cancel')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('KernelClient：list 拿不到回执时返回 null（调用方保留缓存），不是空数组', async (t) => {
+  if (process.platform === 'win32') return t.skip('需要可执行的 shebang 脚本')
+  const { client, cleanup } = await startFakeKernelClient({ FAKE_NO_REPLY: 'list' })
+  try {
+    const list = await client.list()
+    assert.equal(list, null, '超时/异常时必须是 null，不能是 []（否则界面会被清空）')
+    // 内核永不回 list 时，后续请求仍必须拿到自己的回执（rid 精确匹配，不被丢回执的槽吃掉）
+    const ok = await client.request({ op: 'cancel', id: 'dl_1' }, 5000)
+    assert.equal(ok.ev, 'ok')
+    assert.equal(ok.op, 'cancel')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('KernelClient：长操作（add/resolve）在途时，后续请求的等待时间顺延', async (t) => {
+  if (process.platform === 'win32') return t.skip('需要可执行的 shebang 脚本')
+  const { client, cleanup } = await startFakeKernelClient({ FAKE_LIST_DELAY_MS: '400' })
+  try {
+    const long = client.request({ op: 'add', urls: ['http://x/y'] }, 5000)
+    const started = Date.now()
+    const list = await client.list() // 自身只有 300ms，但有长操作在途 → 顺延
+    const elapsed = Date.now() - started
+    assert.ok(Array.isArray(list), `应拿到列表而不是超时：${JSON.stringify(list)}`)
+    assert.ok(elapsed >= 300, `等待时间应顺延（实际 ${elapsed}ms）`)
+    const added = await long
+    assert.equal(added.ev, 'added')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('KernelClient：旧内核拒绝 rid 时自动回退为不带 rid 重发', async (t) => {
+  if (process.platform === 'win32') return t.skip('需要可执行的 shebang 脚本')
+  const { client, logs, cleanup } = await startFakeKernelClient({ FAKE_REJECT_RID: '1' })
+  try {
+    const first = await client.request({ op: 'pause', id: 'dl_1' }, 5000)
+    assert.equal(first.ev, 'ok', `应透明重发并拿到回执：${JSON.stringify(first)}`)
+    assert.equal(first.op, 'pause')
+    assert.ok(logs.some((l) => /不支持请求关联 id/.test(l)), `应记录回退：${JSON.stringify(logs)}`)
+    // 之后不再带 rid，直接成功
+    const second = await client.request({ op: 'resume', id: 'dl_1' }, 5000)
+    assert.equal(second.ev, 'ok')
+    assert.equal(second.op, 'resume')
+    const list = await client.list()
+    assert.ok(Array.isArray(list) && list.length === 1, `list 应正常：${JSON.stringify(list)}`)
+  } finally {
+    await cleanup()
   }
 })

@@ -682,3 +682,137 @@ test('0.6.0：postScript 执行 + webhook 回调 + chunk_download_bt 空结果',
     await fsp.rm(root, { recursive: true, force: true })
   }
 })
+
+test('0.6.0：resolve 递归（relDir）+ 敏感请求头脱敏', async () => {
+  const payload = makePayload(16 * 1024)
+  const server = http.createServer((req, res) => {
+    const p = req.url.split('?')[0]
+    if (p === '/d/' || p === '/d') {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<html><body><a href="root.bin">root</a><a href="sub/">sub</a></body></html>')
+      return
+    }
+    if (p === '/d/sub/') {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<html><body><a href="inner.bin">inner</a></body></html>')
+      return
+    }
+    if (p === '/d/root.bin' || p === '/d/sub/inner.bin') {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': payload.length })
+      res.end(payload)
+      return
+    }
+    res.writeHead(404)
+    res.end('nope')
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const root = await makeTempDir()
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), connections: 2, notifyOnComplete: false })
+  const resolve = tools.get('chunk_download_resolve')
+  try {
+    // 1) 只解析递归：2 个文件，子目录文件带 relDir
+    const rec = await resolve.execute({ url: `${base}/d/`, recursive: true, maxDepth: 2 })
+    assert.equal(rec.ok, true)
+    assert.equal(rec.count, 2, `应解析出 2 个文件：${JSON.stringify(rec.items)}`)
+    const inner = rec.items.find((it) => it.url.endsWith('/d/sub/inner.bin'))
+    assert.ok(inner, '应包含子目录文件')
+    assert.equal(inner.relDir, 'sub')
+    assert.match(rec.text, /子目录 sub/)
+
+    // 2) 解析器返回的敏感请求头必须脱敏（工具结果会进对话记录）
+    const script = path.join(root, 'resolver.mjs')
+    await fsp.writeFile(script, `console.log(JSON.stringify({ url: ${JSON.stringify(`${base}/d/root.bin`)}, name: 'root.bin', headers: { Cookie: 'SESSION=super-secret', Referer: 'https://x.example/', Authorization: 'Bearer tok' } }))\n`)
+    const res = await resolve.execute({ url: 'https://share.example.invalid/s/abc', resolver: 'js', resolverScript: script })
+    assert.equal(res.ok, true)
+    assert.equal(res.items[0].headers.Cookie, '<已脱敏>')
+    assert.equal(res.items[0].headers.Authorization, '<已脱敏>')
+    assert.equal(res.items[0].headers.Referer, 'https://x.example/', '非敏感头保留')
+    assert.ok(!res.text.includes('super-secret'), '文本里不能出现凭据')
+    assert.ok(!JSON.stringify(res.items).includes('super-secret'), '结构化结果里不能出现凭据')
+    assert.match(res.text, /脱敏/)
+  } finally {
+    await dispose()
+    await new Promise((resolve) => server.close(resolve))
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('0.6.0：remove / clear 会让内核彻底移除任务记录（停后台做种、清状态文件）', async () => {
+  const payload = makePayload(32 * 1024)
+  const server = await startFileServer({ payload })
+  const root = await makeTempDir()
+  const stateDir = path.join(root, 'state')
+  const outDir = path.join(root, 'out')
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, { dir: outDir, stateDir, connections: 2, notifyOnComplete: false })
+  const download = tools.get('chunk_download')
+  const control = tools.get('chunk_download_control')
+  const wait = tools.get('chunk_download_wait')
+  const kernelTaskFiles = async () => {
+    try {
+      const names = await fsp.readdir(stateDir)
+      return names.filter((n) => n.endsWith('.json') && n !== 'hidden.json')
+    } catch { return [] }
+  }
+  try {
+    const a = await download.execute({ url: server.url, filename: 'a.bin', waitMs: 30000 })
+    const b = await download.execute({ url: server.url, filename: 'b.bin', waitMs: 30000 })
+    assert.equal(a.task.status, 'completed')
+    assert.equal(b.task.status, 'completed')
+    assert.equal((await kernelTaskFiles()).length, 2, '内核状态目录应有 2 个任务文件')
+
+    // remove：内核记录 + 磁盘文件都要没
+    const removed = await control.execute({ id: a.task.id, action: 'remove', deleteFile: true })
+    assert.equal(removed.ok, true)
+    assert.equal((await kernelTaskFiles()).length, 1, 'remove 后内核应只剩 1 个任务记录')
+    await assert.rejects(fsp.access(path.join(outDir, 'a.bin')), /ENOENT/)
+
+    // clear：清理已结束记录（不删文件），内核记录也要清掉
+    const cleared = await control.execute({ action: 'clear' })
+    assert.equal(cleared.ok, true)
+    assert.equal((await kernelTaskFiles()).length, 0, 'clear 后内核不应再有任务记录')
+    await fsp.access(path.join(outDir, 'b.bin')) // 文件保留
+    await wait.execute({ id: b.task.id, timeoutMs: 1000 }).catch(() => {})
+  } finally {
+    await dispose()
+    await server.close()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('0.6.0：批量部分失败要如实返回 failed / errors（不能只报成功数）', async () => {
+  const payload = makePayload(16 * 1024)
+  const server = await startFileServer({ payload })
+  const root = await makeTempDir()
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), connections: 2, notifyOnComplete: false })
+  const download = tools.get('chunk_download')
+  try {
+    // 解析脚本：URL 含 bad 时直接失败（模拟某个分享链接解析不出来）
+    const script = path.join(root, 'resolver.mjs')
+    await fsp.writeFile(script, [
+      'const u = process.argv[2] || process.env.TTS_RESOLVER_URL || ""',
+      'if (u.includes("bad")) { console.error("解析失败：链接已失效"); process.exit(1) }',
+      `console.log(JSON.stringify({ url: ${JSON.stringify(server.url)}, name: 'ok.bin' }))`,
+      '',
+    ].join('\n'))
+    const res = await download.execute({
+      urls: ['https://share.example.invalid/good', 'https://share.example.invalid/bad'],
+      resolver: 'js',
+      resolverScript: script,
+      waitMs: 0,
+    })
+    assert.equal(res.ok, true)
+    assert.equal(res.ids.length, 1, `只应创建 1 个任务：${JSON.stringify(res.ids)}`)
+    assert.equal(res.failed.length, 1)
+    assert.match(res.failed[0], /bad/)
+    assert.equal(res.errors.length, 1)
+    assert.match(res.text, /未能创建任务/)
+  } finally {
+    await dispose()
+    await server.close()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})

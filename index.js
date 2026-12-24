@@ -250,6 +250,7 @@ export function apply(ctx, config = {}) {
     exported: new Map(),
     exportErrors: new Map(),
     globalRate: options.speedLimit,
+    listError: '',
   }
   const terminalTimers = new Map()
 
@@ -388,7 +389,11 @@ export function apply(ctx, config = {}) {
       state.exported.set(id, results[0]?.text || results[0]?.path || 'OK')
       state.exportErrors.delete(id)
     } else {
-      const err = results.filter((r) => !r.ok).map((r) => r.error || r.text || '导出失败').join('; ')
+      let err = results.filter((r) => !r.ok).map((r) => r.error || r.text || '导出失败').join('; ')
+      // 常见原因：autoExtract + extractDelete 在导出前已删掉压缩包——给出明确提示而不是笼统的「文件不存在」
+      if (raw.extractedDir) {
+        err += `（该任务已自动解压到 ${raw.extractedDir}；若开了 extractDelete，原压缩包已被删除，可改为导出解压后的文件）`
+      }
       state.exportErrors.set(id, err)
       throw new Error(err || '导出失败（没有设备桥或文件不存在）')
     }
@@ -546,6 +551,12 @@ export function apply(ctx, config = {}) {
     const k = kernel || await Promise.race([kernelInit.catch(() => null), new Promise((resolve) => { const t = setTimeout(() => resolve(null), 1500); t.unref?.() })])
     if (!k || (!k.ready && !k.child)) return [...state.tasks.values()]
     const list = await k.list()
+    // 拿不到列表（超时 / 内核忙 / 回执异常）时保留缓存：不能把「没拿到」当成「任务为空」把界面清空
+    if (list === null) {
+      state.listError = '内核暂时没有返回任务列表（可能正忙或超时），显示的是缓存'
+      return [...state.tasks.values()]
+    }
+    state.listError = ''
     const seen = new Set()
     for (const t of list) {
       const prev = state.tasks.get(t.id) || {}
@@ -798,8 +809,12 @@ export function apply(ctx, config = {}) {
       state.hidden.delete(id)
       if (input.export === true || options.exportToPhone) state.exportIds.add(id)
     }
+    // 批量/解析展开时可能有部分 URL 失败（内核在同一条回执里给出 failed/errors）：必须让调用方看到
+    const failed = Array.isArray(res.failed) ? res.failed.map(String) : []
+    const errors = Array.isArray(res.errors) ? res.errors.map(String) : []
+    if (failed.length) log('warn', `有 ${failed.length} 条地址未能创建任务：${errors.join(' | ').slice(0, 500)}`)
     await waitProbed(ids)
-    return ids
+    return { ids, failed, errors }
   }
 
   // ---------------- 控制 ----------------
@@ -814,8 +829,9 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  async function removeFiles(id, deleteFile) {
-    const t = state.tasks.get(id)
+  async function removeFiles(id, deleteFile, taskOverride) {
+    // taskOverride：任务已从内核移除（缓存里查不到）时，用调用方手里那份快照来删文件
+    const t = taskOverride || state.tasks.get(id)
     if (!t) return
     let name = t.name || nameFromURL(t.url || '')
     try { name = validateFilename(name) } catch { return }
@@ -825,6 +841,8 @@ export function apply(ctx, config = {}) {
     if (deleteFile) {
       targets.push(path.join(dir, name + '.part'), path.join(dir, name))
       for (const f of Array.isArray(t.files) ? t.files : []) targets.push(f)
+      // 自动解压出来的目录也属于这个任务的产物：删除任务文件时一并清掉（仍受 allowedDirRoots 限制）
+      if (typeof t.extractedDir === 'string' && t.extractedDir) targets.push(t.extractedDir)
     }
     const dirReal = realResolve(dir)
     for (const p of targets) {
@@ -877,11 +895,15 @@ export function apply(ctx, config = {}) {
           await k.request({ op: 'cancel', id }, 15000)
           await waitStatus(id, (x) => TERMINAL.has(x.status), 8000)
         }
+        // 让内核也彻底移除这条记录：进行中的先取消，后台自动做种（autoSeed）一并停止并关闭 torrent client。
+        // 内核只删记录与运行态，不删磁盘文件；文件仍由下面按 deleteFile 处理。任务已不存在时忽略错误。
+        const rm = await k.request({ op: 'remove', id }, 20000)
+        if (rm.ev !== 'ok') log('warn', `内核移除任务 ${id} 失败（忽略）：${rm.message || rm.ev || '未知原因'}`)
         await refresh()
         if (deleteFile && !withinRoots(t.dir || options.dir)) {
           throw new Error(`任务目录不在允许范围（allowedDirRoots）：${t.dir || options.dir}；不能删除其文件`)
         }
-        await removeFiles(id, deleteFile)
+        await removeFiles(id, deleteFile, t)
         state.hidden.add(id)
         persistHidden()
         state.exported.delete(id)
@@ -920,11 +942,15 @@ export function apply(ctx, config = {}) {
         let cleared = 0
         for (const t of await refresh()) {
           if (TERMINAL.has(t.status) && !state.hidden.has(t.id)) {
+            // 同步让内核移除记录：否则后台自动做种的 BT 任务会变成「界面已清理、后台仍在做种」的隐形泄漏
+            const rm = await k.request({ op: 'remove', id: t.id }, 20000)
+            if (rm.ev !== 'ok') log('warn', `内核移除任务 ${t.id} 失败（忽略）：${rm.message || rm.ev || '未知原因'}`)
             state.hidden.add(t.id)
             cleared++
           }
         }
         if (cleared > 0) persistHidden()
+        await refresh()
         const tasks = visibleSnapshotsSorted(30)
         return { ok: true, cleared, tasks, summary: summaryOf(tasks) }
       }
@@ -1036,7 +1062,7 @@ export function apply(ctx, config = {}) {
             await refresh()
             const all = visibleSnapshotsSorted(0)
             const tasks = all.slice(0, 30)
-            sendJson(res, 200, { ok: true, tasks, summary: summaryOf(all), serverTime: Date.now() })
+            sendJson(res, 200, { ok: true, tasks, summary: summaryOf(all), serverTime: Date.now(), ...(state.listError ? { listError: state.listError } : {}) })
           } catch (error) {
             sendJson(res, 500, { ok: false, error: error?.message ?? String(error), tasks: [], summary: summaryOf([]) })
           }
@@ -1154,13 +1180,13 @@ export function apply(ctx, config = {}) {
     ftpsInsecure: { type: 'boolean', description: 'FTPS/FTPES 跳过证书校验（自签证书，不推荐）' },
     trackers: { type: 'array', items: { type: 'string' }, description: '自定义 BT tracker URL 列表（udp:// / http:// / https:// / wss://）' },
     trackerSubscriptions: { type: 'array', items: { type: 'string' }, description: 'tracker 订阅地址（纯文本/JSON/bencode 列表，自动拉取并合并）' },
-    autoSeed: { type: 'boolean', description: '下载完成后转后台自动做种（任务本身正常完成，不阻塞）' },
+    autoSeed: { type: 'boolean', description: '下载完成后转后台自动做种（任务本身正常完成，不阻塞）；与 btSeed 同时传时以 autoSeed 为准。移除/清理任务会停止后台做种' },
     seedOnly: { type: 'boolean', description: '不下载，直接对 dir 中已有文件做种' },
-    seedName: { type: 'string', description: 'seedOnly 时的种子/文件名称' },
+    seedName: { type: 'string', description: 'seedOnly / 做种时显式指定的种子（文件或目录）名，优先于 torrent 自带名' },
     autoExtract: { type: 'boolean', description: '下载完成后自动解压 zip/7z/rar/tar(.gz/.bz2/.xz)/tgz' },
     extractDir: { type: 'string', description: '解压到子目录（相对目录名，默认与压缩包同名）' },
     extractDelete: { type: 'boolean', description: '解压成功后删除原压缩包' },
-    category: { type: 'string', description: '下载到分类子目录（如 Videos）' },
+    category: { type: 'string', description: '下载到分类子目录（可多级相对目录，如 Videos 或 Videos/4K；BT/ED2K 暂不生效）' },
     autoClassify: { type: 'boolean', description: '按扩展名自动分类（Images/Videos/Music/Archives/Documents/Software/Other）' },
     postScript: { type: 'string', description: '下载后脚本（.sh/.py/可执行文件；文件路径作为 argv[1]，环境变量 TTS_FILE 等，不经 shell）' },
     webhooks: { type: 'array', items: { type: 'string' }, description: '完成后 POST JSON 通知的 URL（http/https）' },
@@ -1189,8 +1215,13 @@ export function apply(ctx, config = {}) {
       if (urls.length === 0) throw new Error('需要 url 或 urls（至少一条下载地址）')
       if (urls.length > 50) throw new Error(`一次最多 50 条，收到 ${urls.length} 条`)
 
-      const ids = await addTasks({ ...args, url: undefined, urls: urls.length === 1 ? undefined : urls, ...(urls.length === 1 ? { url: urls[0] } : {}) })
+      const added = await addTasks({ ...args, url: undefined, urls: urls.length === 1 ? undefined : urls, ...(urls.length === 1 ? { url: urls[0] } : {}) })
+      const ids = added.ids
       const tasks = ids.map((id) => state.tasks.get(id)).filter(Boolean)
+      // 部分地址失败（批量 / 解析展开 / 预算耗尽）要如实告诉调用方，不能只报成功数
+      const failNote = added.failed.length
+        ? `\n\n⚠ 有 ${added.failed.length} 条地址未能创建任务：\n${added.failed.slice(0, 10).map((u, i) => `  ${i + 1}. ${u} — ${(added.errors[i] || '未知原因').slice(0, 160)}`).join('\n')}${added.failed.length > 10 ? `\n  … 还有 ${added.failed.length - 10} 条` : ''}`
+        : ''
 
       if (urls.length === 1) {
         const id = ids[0]
@@ -1201,18 +1232,20 @@ export function apply(ctx, config = {}) {
             ok: result.task.status === 'completed' && result.task.verification?.ok !== false,
             timedOut: result.timedOut,
             task: result.task,
-            text: `${result.timedOut ? '等待超时，任务仍在后台继续。\n' : ''}${formatTaskBlock(result.task)}`,
+            ...(added.failed.length ? { failed: added.failed, errors: added.errors } : {}),
+            text: `${result.timedOut ? '等待超时，任务仍在后台继续。\n' : ''}${formatTaskBlock(result.task)}${failNote}`,
           }
         }
-        if (!tasks[0]) throw new Error('任务创建后丢失')
+        if (!tasks[0]) throw new Error(`任务创建后丢失${failNote}`)
         return {
           ok: true,
           task: snapshot(tasks[0]),
-          text: `${formatTaskBlock(snapshot(tasks[0]))}\n\n进度可在桌面侧边栏 / 会话标题栏看到，也可用 chunk_download_status 查询。`,
+          ...(added.failed.length ? { failed: added.failed, errors: added.errors } : {}),
+          text: `${formatTaskBlock(snapshot(tasks[0]))}\n\n进度可在桌面侧边栏 / 会话标题栏看到，也可用 chunk_download_status 查询。${failNote}`,
         }
       }
 
-      const lines = [`已提交 ${ids.length}/${urls.length} 个下载任务：`]
+      const lines = [`已提交 ${ids.length} 个下载任务（请求 ${urls.length} 条地址${added.failed.length ? `，失败 ${added.failed.length} 条` : ''}）：`]
       const results = []
       ids.forEach((id, index) => {
         const t = state.tasks.get(id)
@@ -1220,7 +1253,7 @@ export function apply(ctx, config = {}) {
         results.push(snap)
         lines.push(snap ? `  ${index + 1}. ✔ ${snap.filename}  →  ${snap.path}` : `  ${index + 1}. ✔ ${id}`)
       })
-      return { ok: true, ids, tasks: results, text: lines.join('\n') }
+      return { ok: true, ids, tasks: results, ...(added.failed.length ? { failed: added.failed, errors: added.errors } : {}), text: lines.join('\n') + failNote }
     },
     presentCall(args) {
       const label = Array.isArray(args?.urls) && args.urls.length > 0 ? `${args.urls.length} 个链接` : (args?.url ?? '')
@@ -1263,7 +1296,7 @@ export function apply(ctx, config = {}) {
       const all = visibleSnapshotsSorted(0)
       const tasks = all.slice(0, limit)
       const summary = summaryOf(all)
-      return { ok: true, tasks, summary, text: formatTaskList(tasks, { summary }) }
+      return { ok: true, tasks, summary, ...(state.listError ? { listError: state.listError, text: `${formatTaskList(tasks, { summary })}\n（注意：${state.listError}）` } : { text: formatTaskList(tasks, { summary }) }) }
     },
   })
 
@@ -1375,7 +1408,9 @@ export function apply(ctx, config = {}) {
     description: [
       '只解析链接、不下载：把视频页面 / 播放列表 / 网盘分享 / FTP 目录树 / 递归网页解析成可直接下载的直链列表。',
       'resolver=auto（默认）时只对视频页/播放列表/网盘链接自动调 yt-dlp；也可指定 js（node 脚本）或 command（自定义命令）。',
-      '解析出的条目可直接把 url 传给 chunk_download 下载（或给 chunk_download 传同样的 resolver 参数一步完成）。',
+      'recursive=true 时按 FTP 目录树 / 同 host 网页递归展开，条目带 relDir（建议落到的子目录）。',
+      '解析出的条目可直接把 url 传给 chunk_download 下载（或给 chunk_download 传同样的 resolver 参数一步完成）；',
+      '返回结果里 Cookie / Authorization 等敏感请求头值已脱敏（下载时内核会重新解析并带上真实请求头）。',
     ].join('\n'),
     parameters: {
       type: 'object',
@@ -1408,13 +1443,29 @@ export function apply(ctx, config = {}) {
       const res = await k.request({ op: 'resolve', url, options: opts }, 130000)
       if (res.ev !== 'resolved') throw new Error(res.message || '解析失败')
       const items = Array.isArray(res.items) ? res.items : []
+      // 解析器返回的请求头里可能带 Cookie / Authorization 等凭据：工具结果会进对话记录，
+      // 这里对敏感头的值脱敏（下载时内核会重新解析并带上真实头，不影响功能）。
+      const SENSITIVE = /^(cookie|set-cookie|authorization|proxy-authorization|x-api-key|x-auth-token|x-csrf-token|x-xsrf-token|token|api-key)$/i
+      const safeItems = items.map((it) => {
+        const out = { ...it }
+        if (it.headers && typeof it.headers === 'object') {
+          const headers = {}
+          for (const [name, value] of Object.entries(it.headers)) {
+            headers[name] = SENSITIVE.test(String(name).trim()) ? '<已脱敏>' : value
+          }
+          out.headers = headers
+        }
+        return out
+      })
+      const redacted = items.some((it) => it.headers && Object.keys(it.headers).some((n) => SENSITIVE.test(String(n).trim())))
       const lines = [`解析出 ${items.length} 个条目：`]
-      items.slice(0, 50).forEach((it, i) => {
-        lines.push(`  ${i + 1}. ${it.name ? `${it.name} — ` : ''}${it.url}`)
+      safeItems.slice(0, 50).forEach((it, i) => {
+        lines.push(`  ${i + 1}. ${it.name ? `${it.name} — ` : ''}${it.url}${it.relDir ? `  → 子目录 ${it.relDir}` : ''}`)
       })
       if (items.length > 50) lines.push(`  … 还有 ${items.length - 50} 条`)
-      if (items.length === 0) lines.push('  （没有解析到可用链接；可能是直链或解析器未命中）')
-      return { ok: true, count: items.length, items, text: lines.join('\n') }
+      if (items.length === 0) lines.push('  （没有解析到可用链接；可能是直链、解析器未命中，或该链接需要显式指定 resolver）')
+      if (redacted) lines.push('  （部分敏感请求头已脱敏；用 chunk_download 带同样的 resolver 参数下载时内核会自动带上真实请求头）')
+      return { ok: true, count: safeItems.length, items: safeItems, text: lines.join('\n') }
     },
   })
 

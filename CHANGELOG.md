@@ -29,6 +29,25 @@
   - **错误处理可观测性（代码质量扫描修复）**：清理 `client.js` / `index.js` / `lib/kernel.js` 中全部空 `catch {}` 与 `.catch(() => {})`（GitHub 代码质量扫描的 medium 告警）——
     store 监听器异常上报 `uiLog`、`uiLog` 失败回退 `console.warn`、设备桥/通知/hidden.json/realpath/ui.log 写入失败按 ENOENT 等预期错误区分后记 `log('warn')`、
     内核/Rust 子进程结束失败按 ESRCH 区分、`createPortal`/样式注入失败记录后降级；行为保持尽力而为，不再静默吞错。
+  - **插件 ↔ 内核交互加固（自查发现并修复）**：
+    - **回执匹配**（最严重项）：内核 `add` 批量部分失败时会多回一行 `error`、插件请求超时后迟到回执仍会到达，
+      两者都会按 FIFO 错配给后续请求（`list` 收到 `error`/`added` → `refresh()` 把界面任务全部清空）。
+      现在协议加请求关联 id `rid`（内核回执原样回显，插件按 rid 精确匹配；旧内核拒绝 `rid` 时自动回退为顺序匹配并重发），
+      内核保证一次请求只回一行（`added` 回执内带 `failed`/`errors`），插件超时槽按 rid 吃掉自己的迟到回执；
+      `list()` 拿不到列表时返回 `null`、`refresh()` 保留缓存（不再把「没拿到」当成「任务为空」）；
+      长操作（`add`/`resolve`）在途时后续请求的等待时间顺延，避免无谓超时。
+    - **停止后台做种**：内核 `serve` 新增 `remove` op（`RemoveResult`：取消 + 清状态 + 停后台做种并关闭 torrent client）；
+      插件 `remove` / `clear` 现在都会调它 —— 之前插件只发 `cancel`（对已完成任务无效），
+      自动做种任务被「移除/清理」后仍在后台做种最长 24h，且插件删文件时做种仍在跑。
+      `remove` 删除文件时一并清理解压目录 `extractedDir`。
+    - **部分失败如实上报**：`chunk_download` 批量/解析展开时，失败地址通过 `failed` / `errors` 与文本告知（之前只报成功数）；
+      内核 `add` 改为每 URL 独立 90s 预算、总 100s，预算耗尽未尝试的 URL 计入失败；展开中途出错时已创建的子任务 id 保留。
+    - **`chunk_download_resolve` 补齐递归**：内核 `ResolveOnly` 现在支持 `recursive`（FTP 目录树 / HTTP 递归）并返回 `relDir`，
+      与 `ExpandAdd` 规则一致（之前只解析永远返回 0 条）；工具结果里对 Cookie/Authorization 等敏感请求头值脱敏（下载时内核会重新解析带上真实头）。
+    - **内核小修**：`seedName` 真正生效（之前是死参数）；`category` 支持多级相对目录（如 `Videos/4K`，之前被静默拍平成最后一段）；
+      文件名 255 字节上限（URL/解析器给出的超长名不再 ENAMETOOLONG，重名追加 ` (n)` 也留足空间）；内核重启后复位 `seeding`（不再永远显示「后台自动做种中」）。
+    - 测试：内核新增 `interplay_test.go`（递归 resolve / 嵌套分类 / 名称上限 / 重启复位做种）；
+      插件新增 KernelClient 回执匹配 5 个用例（rid / 旧内核 FIFO / list 返回 null / 长操作顺延 / rid 回退）与 resolve 脱敏、remove/clear 清内核记录、批量部分失败 3 个用例。
 
 - **UI 交互优化（2026-12-23）**：任务面板新增「全部 / 进行中 / 已结束」筛选（带数量）；
   所有控制操作（含批量）有执行中状态、防重复提交，失败在面板顶部显示原因（不再静默吞错）；
