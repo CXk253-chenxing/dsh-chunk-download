@@ -120,6 +120,7 @@ function resolveOptions(config = {}) {
     nodePath: str('nodePath', ''),
     nodeVersion: str('nodeVersion', 'v22.14.0'),
     nodeDownloadBase: str('nodeDownloadBase', 'https://nodejs.org/dist'),
+    allowUnverifiedNode: config.allowUnverifiedNode === true,
     // 生态扩展清单（内核 --extension）：JSON 文件路径列表
     extensions: list('extensions'),
   }
@@ -172,7 +173,7 @@ function resolveRustTool(explicit) {
 }
 
 /** 跑 Rust 工具子进程（异步，不阻塞宿主事件循环）。 */
-function runRust(binary, args, timeoutMs = 60000) {
+function runRust(binary, args, timeoutMs = 60000, input = null) {
   return new Promise((resolve) => {
     let stdout = ''
     let stderr = ''
@@ -183,7 +184,14 @@ function runRust(binary, args, timeoutMs = 60000) {
       clearTimeout(timer)
       resolve({ code, stdout: stdout.trim(), stderr: stderr.trim() })
     }
-    const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(binary, args, { stdio: [input != null ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
+    if (input != null) {
+      try {
+        child.stdin.end(input)
+      } catch (error) {
+        if (error?.code !== 'EPIPE') console.warn(`[chunk-download] 写 Rust 工具 stdin 失败：${error?.message ?? error}`)
+      }
+    }
     const timer = setTimeout(() => {
       try {
         child.kill()
@@ -705,6 +713,8 @@ export function apply(ctx, config = {}) {
   // 可用 allowedDirRoots 配置覆盖（只允许列出的目录）。
   const defaultAllowedRoots = [options.dir, os.homedir(), os.tmpdir(), '/tmp', '/storage/emulated/0', '/sdcard']
   const allowedDirRoots = (options.allowedDirRoots.length ? options.allowedDirRoots : defaultAllowedRoots).map((p) => path.resolve(p))
+  // 把目录白名单传给内核 serve（--allow-dir）：内核侧也拒绝写白名单之外的目录（纵深防御）
+  for (const root of allowedDirRoots) serveArgs.push('--allow-dir', root)
 
   const localAllowedRoots = options.allowedLocalRoots.length ? options.allowedLocalRoots.map((p) => path.resolve(p)) : allowedDirRoots
 
@@ -1034,22 +1044,31 @@ export function apply(ctx, config = {}) {
       const url = `${base}/${version}/${asset}`
       let id = ''
       try {
-        // 尽量校验 SHA-256：从同一镜像取 SHASUMS256.txt，找到对应 asset 的摘要后交给内核校验
+        // 校验 SHA-256：先取同镜像的 SHASUMS256.txt，拿不到再取官方 nodejs.org 的
         let checksum = ''
-        try {
-          const sumRes = await fetch(`${base}/${version}/SHASUMS256.txt`, { signal: AbortSignal.timeout(15000) })
-          if (sumRes.ok) {
-            const text = await sumRes.text()
-            const line = String(text).split(/\r?\n/).map((l) => l.trim()).find((l) => l.endsWith(`  ${asset}`) || l.endsWith(` ${asset}`) || l.endsWith(`*${asset}`))
-            if (line) {
-              const hex = line.split(/\s+/)[0].toLowerCase()
-              if (/^[a-f0-9]{64}$/.test(hex)) checksum = `sha256:${hex}`
+        const sumBases = [base, 'https://nodejs.org/dist']
+        for (const sb of sumBases) {
+          try {
+            const sumRes = await fetch(`${sb}/${version}/SHASUMS256.txt`, { signal: AbortSignal.timeout(15000) })
+            if (sumRes.ok) {
+              const text = await sumRes.text()
+              const line = String(text).split(/\r?\n/).map((l) => l.trim()).find((l) => l.endsWith(`  ${asset}`) || l.endsWith(` ${asset}`) || l.endsWith(`*${asset}`))
+              if (line) {
+                const hex = line.split(/\s+/)[0].toLowerCase()
+                if (/^[a-f0-9]{64}$/.test(hex)) { checksum = `sha256:${hex}`; break }
+              }
             }
+          } catch (error) {
+            log('warn', `获取 Node.js SHASUMS256.txt 失败（${sb}）：${error?.message ?? error}`)
           }
-        } catch (error) {
-          log('warn', `获取 Node.js SHASUMS256.txt 失败（跳过校验）：${error?.message ?? error}`)
         }
-        if (!checksum) log('warn', `未找到 Node.js 发行包 ${asset} 的 SHA-256 校验值，将跳过哈希校验`)
+        if (!checksum) {
+          // 默认 fail-closed：没有校验值不下载/执行 Node.js（除非显式允许）
+          if (options.allowUnverifiedNode !== true) {
+            throw new Error(`未找到 Node.js 发行包 ${asset} 的 SHA-256 校验值（SHASUMS256.txt），拒绝安装未校验的 Node.js（可设置 allowUnverifiedNode=true 显式放行）`)
+          }
+          log('warn', `未找到 Node.js 发行包 ${asset} 的 SHA-256 校验值，按显式配置跳过哈希校验`)
+        }
         const addOptions = { dir, name: asset, resolver: 'none', autoExtract: true, extractDelete: true, connections: 4 }
         if (checksum) addOptions.checksum = checksum
         const res = await k.request({ op: 'add', urls: [url], options: addOptions }, 120000)
@@ -1803,14 +1822,17 @@ export function apply(ctx, config = {}) {
       if (rustTool) {
         const argv = ['probe', String(args.url ?? '')]
         const safeHeaders = validateHeaders(args.headers)
+        // 请求头经 stdin 传入（--header-stdin），不出现在命令行参数里（避免 Cookie/Authorization 被 ps 看到）
+        let headerInput = null
         if (safeHeaders) {
-          for (const [k, v] of Object.entries(safeHeaders)) argv.push('--header', `${k}: ${v}`)
+          headerInput = Object.entries(safeHeaders).map(([k, v]) => `${k}: ${v}`).join('\n') + '\n'
+          argv.push('--header-stdin')
         }
         if (typeof args.userAgent === 'string' && args.userAgent) {
           if (/[\r\n\0]/.test(args.userAgent) || args.userAgent.length > 512) throw new Error('userAgent 不合法（不能含 CR/LF，长度 ≤512）')
           argv.push('--user-agent', args.userAgent)
         }
-        const r = await runRust(rustTool, argv, 45000)
+        const r = await runRust(rustTool, argv, 45000, headerInput)
         const parsed = parseJsonLoose(r.stdout)
         if (parsed) return { ok: r.code === 0 && parsed.implemented !== false, tool: 'rust', result: parsed, text: r.stdout }
         return { ok: false, tool: 'rust', text: (r.stderr || r.stdout || 'Rust probe 无输出').slice(0, 2000) }

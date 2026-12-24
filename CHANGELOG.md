@@ -89,6 +89,17 @@
       插件 `chunk_download_resolve` 脱敏正则同步扩展；ED2K 增加符号链接/路径链检查；扩展 hook 限制并发（4）且不继承完整宿主环境变量；
       NDJSON 长操作并发上限 8、任务总数上限 20000；yt-dlp/扩展解析拒绝以 `-` 开头的 URL（防选项注入）并给 yt-dlp 加 `--`；
       `ui-log` 单行化防日志注入；扩展保留 scheme 补 `ftpes`；扩展清单读取前先检查大小。
+  - **安全审查修复·续（2026-12-25）**：
+    - **goja 沙箱进程隔离 + 内存上限**：`resolver:"js"` 的 goja 执行改为内核隐藏子命令 `tts-kernel __js-sandbox`（独立进程，Linux/Android 设 `RLIMIT_AS` 4GiB——Go 运行时启动即预留约 1.3GiB 虚拟地址空间；超时/超限即被杀，父进程存活）；
+      内存炸弹/崩溃只影响子进程，内核主进程存活并返回错误（测试二进制内联执行）。
+    - **探针请求头不再进 argv**：Rust 探针新增 `--header-stdin`，插件把 Cookie/Authorization 等通过 stdin 传入，不再出现在 `ps`/`/proc/<pid>/cmdline`；`bin/linux-arm64/dsh-dl-rs` 已重建。
+    - **aria2 RPC 加固**：只允许回环 `Origin`（跨站浏览器请求 403）、非回环 `Host` 且无 `--rpc-secret` 时 403、JSONP 回调名校验且仅回环、CORS 不再 `*`。
+    - **内核目录白名单**：`serve`/`fetch` 新增 `--allow-dir`（可重复），`add`/`fetch` 拒绝白名单外目录；插件把 `allowedDirRoots` 传给内核（纵深防御）。
+    - **供应链 fail-closed 扩展**：自定义 `kernelDownloadBase` 也要求 `SHA256SUMS`（缺失/不匹配默认拒绝，`allowUnverifiedKernel` 显式放行）；
+      Node.js 安装先取同镜像 `SHASUMS256.txt`、失败回退官方 `nodejs.org/dist`，仍拿不到则拒绝（`allowUnverifiedNode` 显式放行）。
+    - **扩展清单原子加载**：先校验全部扩展/功能（含 scheme 冲突），全部通过才注册，避免「注册了一半」。
+    - **BT 完成落盘竞态**：下载完成时等待所有分片 `PieceState.Marking=false` 再关闭 torrent client，修复 `TestTorrentDownloadFromLocalSeeder` 偶发「文件未落盘 / error marking piece complete: closed」。
+    - **本地安全攻击测试**：19 项全部通过（脚本：`scripts/security-attack.mjs`，`TTS_KERNEL=... node scripts/security-attack.mjs`）（路径遍历、`...zip` 解压逃逸、extractDir/category 符号链接、覆盖已有文件、共享 extractDir 删除、Host 伪造、默认 JS 回退 Node、goja 环境泄露、内存炸弹隔离、敏感头脱敏/镜像泄露、扩展 scheme 劫持、yt-dlp 选项注入、NDJSON 内联二进制、allow-dir、RPC 跨站、内核下载 fail-closed、ui-log 注入）。
   - **JS resolver 内置 goja 沙箱（2026-12-24）**：
     - `resolver: "js"` 默认不再依赖外部 Node.js：内核内置 **goja** 沙箱直接执行脚本（只注入 `console.log/info/warn/error` 与极简 `process.argv` / `process.env.TTS_RESOLVER_URL` / `process.exit`；
       不提供 `require`/`module`/`exports`/`fs`/网络/定时器/子进程，不暴露宿主环境变量；有 30s 超时、1024 栈深、8MB 输出上限，脚本上限 2MB）。

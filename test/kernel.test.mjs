@@ -16,14 +16,22 @@ function fakeKernelScript(version) {
 
 test('ensureKernelBinary：本地没有 → 从 Release 下载 → 缓存复用', async () => {
   const payload = fakeKernelScript('0.6.0') // >1MB 且是可执行脚本（能响应 version）
+  const sum = createHash('sha256').update(payload).digest('hex')
   const server = await startFileServer({ payload })
   const root = await makeTempDir()
   const stateDir = path.join(root, 'state')
+  const fetchImpl = async (url, init) => {
+    if (String(url).endsWith('/SHA256SUMS')) {
+      return { ok: true, status: 200, text: async () => `${sum}  ${kernelAssetName()}\n` }
+    }
+    return fetch(url, init)
+  }
   try {
     const first = await ensureKernelBinary({
       config: { kernelDownloadBase: server.url },
       stateDir,
       localResolver: () => '',
+      fetchImpl,
     })
     assert.equal(first.source, 'download')
     assert.equal(first.binary, kernelCachePath(stateDir))
@@ -36,6 +44,7 @@ test('ensureKernelBinary：本地没有 → 从 Release 下载 → 缓存复用'
       config: { kernelDownloadBase: server.url },
       stateDir,
       localResolver: () => '',
+      fetchImpl,
     })
     assert.equal(second.source, 'cache')
     assert.equal(second.binary, first.binary)
@@ -187,11 +196,16 @@ test('ensureKernelBinary：找到兼容内核就复用（同系列非破坏性�
     const incompat = await mk('tts-kernel-old', '0.5.9')
     const buf = Buffer.alloc(1024 * 1024 + 16, 3)
     let seen = ''
+    const bufSum = createHash('sha256').update(buf).digest('hex')
     const r2 = await ensureKernelBinary({
       config: { kernelVersion: 'v0.6.0', kernelDownloadBase: 'https://example.invalid/releases' },
       stateDir: path.join(root, 's2'),
       localResolver: () => incompat,
-      fetchImpl: async (url) => { seen = String(url); return { ok: true, status: 200, arrayBuffer: async () => buf } },
+      fetchImpl: async (url) => {
+        if (String(url).endsWith('/SHA256SUMS')) return { ok: true, status: 200, text: async () => `${bufSum}  ${kernelAssetName()}\n` }
+        seen = String(url)
+        return { ok: true, status: 200, arrayBuffer: async () => buf }
+      },
     })
     assert.equal(r2.source, 'download')
     assert.ok(seen.includes('/tts-kernel-'), `应尝试下载：${seen}`)

@@ -2,7 +2,8 @@
 //! dsh-dl-rs —— dsh-chunk-download 的 Rust 工具（协议探测 / 多算法校验）。
 //! 与 Go 内核 `dsh-dl` 配套：插件通过 `chunk_download_probe` / `chunk_download_verify` 调用。
 //!
-//!   dsh-dl-rs probe <url> [--header K:V]... [--user-agent UA]
+//!   dsh-dl-rs probe <url> [--header K:V]... [--header-stdin] [--user-agent UA]
+//!     --header-stdin: 从 stdin 读取 `Key: Value` 行作为请求头（避免凭据出现在 ps 的命令行参数里）
 //!   dsh-dl-rs checksum <file> [--algo sha256|md5|sha1|sha512] [--json]
 //!   dsh-dl-rs verify <file> --checksum <spec> [--json]
 //!   dsh-dl-rs version
@@ -38,9 +39,13 @@ fn cmd_probe(args: &[String]) -> ExitCode {
     let mut url: Option<String> = None;
     let mut headers: Vec<(String, String)> = Vec::new();
     let mut ua: Option<String> = None;
+    let mut header_stdin = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--header-stdin" => {
+                header_stdin = true;
+            }
             "--header" => {
                 i += 1;
                 if let Some(kv) = args.get(i).and_then(|v| v.split_once(':')) {
@@ -58,6 +63,19 @@ fn cmd_probe(args: &[String]) -> ExitCode {
             }
         }
         i += 1;
+    }
+    if header_stdin {
+        use std::io::BufRead;
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines().map_while(Result::ok) {
+            if let Some((k, v)) = line.split_once(':') {
+                let k = k.trim();
+                let v = v.trim();
+                if !k.is_empty() && !v.is_empty() && headers.len() < 128 {
+                    headers.push((k.to_string(), v.to_string()));
+                }
+            }
+        }
     }
     let Some(url) = url else {
         eprintln!("probe: missing url");
