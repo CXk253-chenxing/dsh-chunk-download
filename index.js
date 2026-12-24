@@ -300,8 +300,9 @@ export function apply(ctx, config = {}) {
   }
   function persistNodePrompt() {
     try {
+      // 同步写：只提示一次且文件很小；保证提示状态在返回前已落盘（避免并发/立即读取时还没写完）
       fs.mkdirSync(options.stateDir, { recursive: true })
-      fsp.writeFile(nodePromptFile, JSON.stringify({ prompted: true, at: new Date().toISOString() })).catch((error) => log('warn', `写入 node-prompt.json 失败：${error?.message ?? error}`))
+      fs.writeFileSync(nodePromptFile, JSON.stringify({ prompted: true, at: new Date().toISOString() }))
     } catch (error) {
       log('warn', `保存 node-prompt.json 失败：${error?.message ?? error}`)
     }
@@ -1013,7 +1014,25 @@ export function apply(ctx, config = {}) {
       const url = `${base}/${version}/${asset}`
       let id = ''
       try {
-        const res = await k.request({ op: 'add', urls: [url], options: { dir, name: asset, resolver: 'none', autoExtract: true, extractDelete: true, connections: 4 } }, 120000)
+        // 尽量校验 SHA-256：从同一镜像取 SHASUMS256.txt，找到对应 asset 的摘要后交给内核校验
+        let checksum = ''
+        try {
+          const sumRes = await fetch(`${base}/${version}/SHASUMS256.txt`, { signal: AbortSignal.timeout(15000) })
+          if (sumRes.ok) {
+            const text = await sumRes.text()
+            const line = String(text).split(/\r?\n/).map((l) => l.trim()).find((l) => l.endsWith(`  ${asset}`) || l.endsWith(` ${asset}`) || l.endsWith(`*${asset}`))
+            if (line) {
+              const hex = line.split(/\s+/)[0].toLowerCase()
+              if (/^[a-f0-9]{64}$/.test(hex)) checksum = `sha256:${hex}`
+            }
+          }
+        } catch (error) {
+          log('warn', `获取 Node.js SHASUMS256.txt 失败（跳过校验）：${error?.message ?? error}`)
+        }
+        if (!checksum) log('warn', `未找到 Node.js 发行包 ${asset} 的 SHA-256 校验值，将跳过哈希校验`)
+        const addOptions = { dir, name: asset, resolver: 'none', autoExtract: true, extractDelete: true, connections: 4 }
+        if (checksum) addOptions.checksum = checksum
+        const res = await k.request({ op: 'add', urls: [url], options: addOptions }, 120000)
         if (res.ev !== 'added') throw new Error(res.message || '创建下载任务失败')
         id = Array.isArray(res.ids) && res.ids.length ? res.ids[0] : res.id
         state.hidden.add(id)
@@ -1688,7 +1707,7 @@ export function apply(ctx, config = {}) {
       const items = Array.isArray(res.items) ? res.items : []
       // 解析器返回的请求头里可能带 Cookie / Authorization 等凭据：工具结果会进对话记录，
       // 这里对敏感头的值脱敏（下载时内核会重新解析并带上真实头，不影响功能）。
-      const SENSITIVE = /^(cookie|set-cookie|authorization|proxy-authorization|x-api-key|x-auth-token|x-csrf-token|x-xsrf-token|token|api-key)$/i
+      const SENSITIVE = /^(cookie|set-cookie|authorization|proxy-authorization|x-api-key|x-auth-token|x-access-token|x-session-token|x-csrf-token|x-xsrf-token|x-amz-security-token|x-goog-api-key|x-goog-.*|token|api-key|.*secret.*|.*password.*)$/i
       const safeItems = items.map((it) => {
         const out = { ...it }
         if (it.headers && typeof it.headers === 'object') {
