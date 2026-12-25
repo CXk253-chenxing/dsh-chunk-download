@@ -91,7 +91,7 @@
 - **请求头**：禁止自定义 `Host` / `Content-Length` / `Transfer-Encoding` 等危险头，拒绝 CR/LF；上限 64 个 / 8KB；`probe` 的 headers 同样校验
 - **web 路由**：`/chunk-download/{tasks,control,ui-log}` 做同源校验（Host 必须回环或 webServer origin、`Sec-Fetch-Site: cross-site` 拒绝；带 `Origin` 时必须同源；可配 `webToken` 用 `x-chunk-download-token`）；`ui-log` 限 32KB 并 256KB 轮转
 - **内核版本 pin + 兼容性**：默认按 `kernelVersion`（当前 `v0.6.0`）从 `releases/download/<tag>/` 下载；
-  版本校验按兼容规则（同主版本；0.x 需同次版本且不低于期望），并校验二进制自报版本；Release 提供 `SHA256SUMS` 时校验哈希；置空才跟 `latest`
+  版本校验按兼容规则（同主版本；0.x 需同次版本且不低于期望），并校验二进制自报版本；Release 的 `SHA256SUMS` 为**强制**校验（缺失/不匹配默认拒绝，`allowUnverifiedKernel: true` 才显式放行；自定义 `kernelDownloadBase` 也校验）；置空才跟 `latest`
 - **NDJSON 协议防呆**：`serve` 只传控制信息，字段白名单（`op/id/url/urls/rate/options`，options 也有白名单），拒绝内联二进制；本地 `.torrent`/`.meta4` 用文件路径传入；大块数据走文件/共享内存/fd
 - **内核侧协议安全（0.6.0）**：SFTP 主机密钥校验（配置 `sshHostKey` / `sshKnownHosts` 时严格校验；未配置时兼容旧行为）；ED2K/FTP/SFTP/HLS/DASH 派生名统一清洗；写入前拒绝符号链接（.part/final）；跨主机子请求不发送敏感头（Cookie/Authorization/X-SSH-Key 等）+ 重定向最多 10 跳；HLS/DASH 分片数/大小上限与并发上限（防 OOM）；ffmpeg 用临时文件 + 协议白名单 + `-nostdin`；状态文件 0600
 - **aria2 JSON-RPC 兼容层**：内核另有独立子命令 `tts-kernel rpc`（默认 `127.0.0.1:6800/jsonrpc`，兼容 AriaNg 等客户端）；**插件始终走 NDJSON over stdio，不启用 RPC**，两者互不干扰
