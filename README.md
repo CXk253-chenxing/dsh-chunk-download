@@ -48,7 +48,8 @@
   - **FTP / FTPES 目录树 + 递归下载**：`recursive`、`maxDepth`、`maxFiles`、`includePattern` / `excludePattern`；`ftps://`、`ftpes://` 走显式 AUTH TLS + PROT P，自签证书可 `ftpsInsecure`
   - **GitHub 镜像**：`githubMirror` 前缀 / `githubMirrorAuto` 内置镜像候选，自动并入 `mirrors` 故障切换
   - **下载后处理**：`autoExtract`（zip / 7z / rar / tar*，防 Zip Slip 与符号链接）、`extractDir`、`extractDelete`、`category` / `autoClassify` 自动分类、`postScript` 下载后脚本（文件路径作 argv[1] + `TTS_*` 环境变量，不经 shell）、`webhooks` 完成回调
-- **内核侧**：`tts-kernel serve`（NDJSON over stdio，插件用）/ `tts-kernel rpc`（aria2 JSON-RPC 兼容，独立进程）；协议文档见内核仓库 `docs/`
+- **内核侧**：`tts-kernel serve`（NDJSON over stdio，插件用）/ `tts-kernel mcp`（MCP stdio）/ `tts-kernel rpc`（aria2 JSON-RPC 兼容，独立进程）；协议文档见内核仓库 `docs/`
+- **开发/架构文档**：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（插件 + 内核的构建方式、项目结构、启动契约、踩过的坑、分层拆解与最新进展）
 - **自动获取 Go 内核**：插件自带 `bin/<os>-<arch>/tts-kernel`（本项目含 linux-arm64）；其它平台或缺失时自动从
   [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases) 下载当前平台二进制并缓存到
   `~/.dsh/chunk-download/bin/<platform>/`；也可用配置 `kernel` / 环境变量 `TTS_KERNEL`（旧 `DSH_DL_KERNEL` 仍兼容）指定，`kernelDownloadBase` 换下载源
