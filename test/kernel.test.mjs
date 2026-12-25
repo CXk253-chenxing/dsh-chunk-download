@@ -8,6 +8,22 @@ import path from 'node:path'
 import { ensureKernelBinary, resolveKernelBinary, kernelAssetName, kernelCachePath, platformKey, DEFAULT_KERNEL_VERSION, parseKernelVersion, isKernelVersionCompatible, KernelClient } from '../lib/kernel.js'
 import { makePayload, makeTempDir, startFileServer } from './helpers.mjs'
 
+// 测试隔离：宿主的 TTS_KERNEL / DSH_DL_KERNEL 会把 ensureKernelBinary 的 source 从 local 变成 config，
+// 让「localResolver 自造内核」的用例（例如 ensureKernelBinary 的 source=local 断言）依赖外部环境。这里统一清掉并在进程退出时恢复；
+// 需要测试环境变量优先级的用例自己在用例内设置并恢复。
+const HOST_KERNEL_ENV = {
+  TTS_KERNEL: process.env.TTS_KERNEL,
+  DSH_DL_KERNEL: process.env.DSH_DL_KERNEL,
+}
+delete process.env.TTS_KERNEL
+delete process.env.DSH_DL_KERNEL
+process.once('exit', () => {
+  for (const [key, value] of Object.entries(HOST_KERNEL_ENV)) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+})
+
 /** 生成一个 >1MB 的可执行假内核（打印指定版本），用于下载/缓存/版本校验测试。 */
 function fakeKernelScript(version) {
   const head = `#!/bin/sh\necho "tts-kernel ${version}"\n`
