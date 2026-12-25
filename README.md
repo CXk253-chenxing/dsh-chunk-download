@@ -50,7 +50,8 @@
   - **下载后处理**：`autoExtract`（zip / 7z / rar / tar*，防 Zip Slip 与符号链接）、`extractDir`、`extractDelete`、`category` / `autoClassify` 自动分类、`postScript` 下载后脚本（文件路径作 argv[1] + `TTS_*` 环境变量，不经 shell）、`webhooks` 完成回调
 - **内核侧**：`tts-kernel serve`（NDJSON over stdio，插件用）/ `tts-kernel mcp`（MCP stdio）/ `tts-kernel rpc`（aria2 JSON-RPC 兼容，独立进程）；协议文档见内核仓库 `docs/`
 - **开发/架构文档**：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（插件 + 内核的构建方式、项目结构、启动契约、踩过的坑、分层拆解与最新进展）
-- **自动获取 Go 内核**：插件自带 `bin/<os>-<arch>/tts-kernel`（本项目含 linux-arm64）；其它平台或缺失时自动从
+- **下一版发布准备**：[docs/RELEASE_NEXT.md](docs/RELEASE_NEXT.md)（Release 说明草稿/附件/验收清单；发布流程见 [docs/publishing.md](docs/publishing.md)）；当前未推送，分支合并留到发布时
+- **自动获取 Go 内核**：插件自带 `bin/<os>-<arch>/tts-kernel`（本项目含 linux-arm64 与 android-arm64）；其它平台或缺失时自动从
   [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases) 下载当前平台二进制并缓存到
   `~/.dsh/chunk-download/bin/<platform>/`；也可用配置 `kernel` / 环境变量 `TTS_KERNEL`（旧 `DSH_DL_KERNEL` 仍兼容）指定，`kernelDownloadBase` 换下载源
 - **平台**：`linux-arm64 / linux-x64 / linux-x86(386)`、`darwin-arm64 / darwin-x64`、`win32-x64 / win32-x86(386)`（x86 需内核 Release 的 386 资产，插件 0.5.4 起自动选择；Rust 工具只有 linux-arm64/x64，x86 上 `probe` 回退 Go `detect`）

@@ -2,6 +2,8 @@
 
 版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)；本项目处于 `0.x`，接口仍可能调整。
 
+> 下一版发布草稿/清单见 [docs/RELEASE_NEXT.md](docs/RELEASE_NEXT.md)（本地准备，未推送；分支合并与 Release 留到发布时）。
+
 ## [0.6.0] - 2026-12-21
 
 跨度较大的一次更新（NDJSON 协议不变，插件仍走 NDJSON over stdio）：

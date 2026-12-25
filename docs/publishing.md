@@ -1,88 +1,104 @@
 # 发布与分发
 
-三件事，都是一次性操作：**npm**、**插件目录（awesome-dsh-plugin）**、**GitHub Release**。
+> 当前本地版本：插件 `0.6.0` / 内核 `0.6.0`。**日常开发默认不推送、不发 Release**；只有用户明确要求发版时，按下面 7 步一次做完。
+> 下一版发布草稿与详细清单见 [`docs/RELEASE_NEXT.md`](RELEASE_NEXT.md)（现在先准备文档；分支合并/推送留到发布时）。
 
 ## 0. 发布前检查
 
 ```bash
-node --test                 # 全绿（渲染测试没装 react 会 skip，正常）
-npm run check               # 语法
-grep -rn "<your-name>" .    # 不应有残留
+# 内核（在 /root/tts-kernel）
+gofmt -l . && go vet ./...
+go test -count=1 ./...
+
+# 插件（在 /root/dsh-chunk-download）
+npm run check
+npm test                 # 渲染测试没装 react 会 skip，正常
+node scripts/security-attack.mjs
 ```
 
-版本号改在两处：`package.json` 的 `version` 与 `CHANGELOG.md` 的新小节。
+版本号是唯一真源：
 
-## 1. 发布到 npm
+- 插件：`package.json` 的 `version` + `CHANGELOG.md` 的新小节
+- 内核：`main.go` 的 `kernelVersion`（与 `tts-kernel version` 输出一致）
+- 插件默认 pin：`lib/kernel.js` 的 `DEFAULT_KERNEL_VERSION`（与内核同版本）
+- 文档：`README.md` / `README.en.md` / `docs/ARCHITECTURE.md` / `docs/RELEASE_NEXT.md` 中的版本描述
 
-包名 `dsh-chunk-download`（已确认未被占用；想发到 scope 下就用 `@CXk253-chenxing/dsh-chunk-download`，
-并给 `package.json` 加 `"publishConfig": { "access": "public" }`）。
+发布分支策略：本地 `main` 可领先 `origin/main`；**是否先建 release 分支、是否合并其它分支，留到真正发布时决定**，平时不要顺手 push/merge。
+
+## 1. 版本号 + CHANGELOG
+
+- 插件：在 `CHANGELOG.md` 顶部加 `## [X.Y.Z] - YYYY-MM-DD`（新增/修复/变更 + 测试结果）。
+- 内核：目前没有独立 CHANGELOG，Release 说明即发布记录；`docs/RELEASE_NEXT.md` 里有发布说明草稿。
+- 插件 `README` / `README.en` / `docs/ARCHITECTURE.md` 如有版本号/功能描述需要同步。
+
+## 2. 本地验证全绿
+
+按第 0 节；此外：
+
+- 改过内核要重建内置产物：`bin/linux-arm64/tts-kernel`、`bin/android-arm64/tts-kernel`（以及 Android 的 `dsh-dl-rs`）。
+- 跑一次 `tts-kernel mcp` 冒烟（`initialize` / `tools/list`），确认内置二进制带 MCP。
+- 插件 `npm run pack:plugin` 解包能通过基本检查。
+
+## 3. 打包产物
 
 ```bash
-npm login
-npm publish          # prepublishOnly 会自动跑 npm test
+# 内核（按平台交叉编译；Android 用脚本）
+cd /root/tts-kernel
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o /tmp/tts-kernel-linux-arm64 .
+./scripts/build-android.sh --abi arm64-v8a --out /tmp/tts-kernel-android-arm64
+# 资产命名：tts-kernel-linux-{arm64,amd64,386}、tts-kernel-darwin-{arm64,amd64}、
+#           tts-kernel-windows-{amd64,386}.exe、tts-kernel-android-arm64
+
+# 生成 SHA256SUMS（所有内核资产；插件强制校验，必须上传）
+cd /tmp && sha256sum tts-kernel-* > SHA256SUMS
+
+# 插件
+cd /root/dsh-chunk-download
+npm run pack:plugin      # -> dsh-chunk-download-<version>.tgz
 ```
 
-验证：
+产物不进 git（`*.tgz`、`*.tar.gz` 已忽略）；核对大小/内容/sha256。
 
-```bash
-npm view dsh-chunk-download version
-npm i -g dsh-chunk-download
-```
+## 4. push + 创建 Release + 上传附件 + 写说明
 
-> 安装到 DSH：`dsh plugin add dsh-chunk-download`（桌面版 CLI）或插件管理里按包名安装。
+发布顺序：**内核先发，插件后发**。
 
-## 2. 进插件目录（awesome-dsh-plugin）
+1. **push**：`git add -A && git commit -m "release: X.Y.Z — 主题"` → `git push origin main`（token 用 `GIT_ASKPASS` 注入，不放 argv/URL；本机规则见 `/root/.dsh/AGENTS.md`）。
+2. **创建 Release**（curl API；不要只打 tag）：
+   ```
+   POST https://api.github.com/repos/<owner>/<repo>/releases
+   {"tag_name":"vX.Y.Z","target_commitish":"main","name":"vX.Y.Z · 主题","draft":false,"prerelease":false,"body":"<markdown>"}
+   ```
+   - 内核：`CXk253-chenxing/tts-kernel`
+   - 插件：`CXk253-chenxing/dsh-chunk-download`
+   - body 用 `docs/RELEASE_NEXT.md` 的草稿（发布时把版本/日期改好），或从 `CHANGELOG.md` 复制。
+3. **上传附件**：
+   - 内核：全部平台二进制 + **`SHA256SUMS`**（插件会强制校验；缺失/不匹配默认拒绝）
+     `POST https://uploads.github.com/repos/<owner>/<repo>/releases/<id>/assets?name=<asset>`
+     带 `-H @/root/.dsh/github-api-headers`、`--data-binary @file`、`-m 900`
+   - 插件：`dsh-chunk-download-X.Y.Z.tgz`
+4. **附件命名稳定**：不要改名/删旧 Release；历史 `dsh-dl-*`/旧 tag 保留，兼容旧插件。
 
-- 目录仓库：<https://github.com/awesome-dsh-plugin/awesome-dsh-plugin>
-- 条目位置：`data/plugins/<owner>__<repo>.yml`
-- 条目格式（参考仓库里已有文件）：
+## 5. 验收
 
-  ```yaml
-  url: https://github.com/<owner>/<repo>
-  name: <owner>/<repo>
-  category: tools
-  description:
-    en: ...
-    zh: ...
-  ```
+- [ ] 内核 `GET /repos/<owner>/<repo>/releases/latest`：tag/body/assets 齐全，`SHA256SUMS` 可下载
+- [ ] 附件 URL `curl -sIL .../releases/download/<tag>/<asset>` 200；大小与本地一致
+- [ ] 插件：Release 附件可下载、解包后 `node --test`（在 Node ≥20 环境）可跑
+- [ ] 插件自动获取内核：下载 → 校验 `SHA256SUMS` → 自报版本兼容 → `serve` 启动正常
+- [ ] Android 二进制：`tts-kernel version` / `mcp` 可运行
+- [ ] `tts-kernel release` 说明中「升级注意」包含 SSRF/HTML/SFTP 默认变化
+- [ ] 旧 Release/tag 仍在；本地 `git status` 干净且与远端一致
+- [ ] 有 CI 时等最新 run 全绿（Actions 权限见 AGENTS）
 
-本仓库已经把条目写好了：[docs/catalog-entry.yml](catalog-entry.yml)。提 PR 时：
+## 6. npm / awesome-dsh-plugin（可选）
 
-```bash
-git clone https://github.com/<你的fork>/awesome-dsh-plugin.git
-cd awesome-dsh-plugin
-cp /path/to/docs/catalog-entry.yml data/plugins/CXk253-chenxing__dsh-chunk-download.yml
-git checkout -b add-dsh-chunk-download
-git add data/plugins/CXk253-chenxing__dsh-chunk-download.yml
-git commit -m "Add CXk253-chenxing/dsh-chunk-download"
-git push -u origin add-dsh-chunk-download
-# 然后在 GitHub 上开 PR
-```
+- **npm**：包名 `dsh-chunk-download`；`npm login && npm publish`（`prepublishOnly` 会自动 `npm test`）。
+  验证 `npm view dsh-chunk-download version`、`npm i -g`。不要把内核/插件产物提交进 npm 包之外的路径。
+- **awesome-dsh-plugin**：条目用 [`docs/catalog-entry.yml`](catalog-entry.yml)（已更新到 0.6.0 描述），提到 `awesome-dsh-plugin/awesome-dsh-plugin` 的 `data/plugins/CXk253-chenxing__dsh-chunk-download.yml` 并开 PR。
 
-目录站：<https://awesome-dsh-plugin.com>（收录后 `dsh-plugin-catalog` npm 包会带上本条目）。
+## 7. 回滚 / 注意事项
 
-## 3. GitHub Release
-
-```bash
-git tag -a v0.2.1 -m "v0.2.1"
-git push origin v0.2.1
-```
-
-然后 Releases → **Draft a new release** → 选 `v0.2.1`：
-
-- 标题：`v0.2.1`
-- 说明：从 `CHANGELOG.md` 复制对应小节
-- 附件：`dsh-chunk-download-0.2.1.tgz`（`npm run pack:plugin` 生成）
-
-## 4. 发布后检查清单
-
-- [ ] README 顶部 Release 徽章显示 `v0.2.1`
-- [ ] `dsh plugin add dsh-chunk-download` 能装上
-- [ ] awesome-dsh-plugin 的条目出现在目录站
-- [ ] Release 附件能下载，解包后 `node --test` 通过
-
-## 附：README 要不要配动图
-
-比参数表有用的多。手机上录 10 秒：**标题栏胶囊 → 点开面板 → 文件出现在 Download**，
-转成 GIF（< 3 MB）放在 `assets/demo.gif`，README 的「界面」一节替换掉 `ui-mock.svg`。
-录制需要手机屏幕录制权限，容器里做不了。
+- 发布失败只改本地分支，不 force-push 覆盖已发布历史；Release 附件可删除重传（保留旧 tag）。
+- 旧 Release/tag 默认保留，只有用户明确要求才删。
+- 需要改已有 Release 说明用 `PATCH /repos/<owner>/<repo>/releases/<id>`。
+- 版本/默认行为变化（SSRF 默认拦截、HTML 默认拒绝、SFTP 严格主机密钥、MCP）务必写进 `## 升级注意`。

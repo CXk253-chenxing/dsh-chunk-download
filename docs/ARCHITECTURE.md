@@ -53,6 +53,9 @@
 - 本地提交（未 push）：
   - 内核：`d8a9ab9`（MCP）、`5722c6d`（SSRF/HTML/gzip/文件名/allow-dir/version/Android 沙箱）、`3d2a14d`、`1c29345`、`6be99a0`、`90cf5e6`、`278b41e` 等
   - 插件：`b2affbf`（MCP 文档/内置内核）、`6b66dc1`、`0d94d6a`（白名单/SSRF/Android/版本握手/攻击测试）、`7f1ddb7`、`fdf143a` 等
+- **下一版发布准备（2026-12-26，仅文档）**：`docs/RELEASE_NEXT.md` 已提前写好内核/插件 Release 说明草稿、发布顺序、附件与验收清单；
+  内核仓库另有 `docs/release-notes-next.md`；`docs/publishing.md` 已按当前双仓库/7 步流程重写，`docs/catalog-entry.yml` 与中英文 README 已同步。
+  **当前不 push、不建 tag/Release；分支合并留到发布时再做**（本地 `main` 领先 `origin/main`）。
 
 ---
 
@@ -367,7 +370,8 @@ npm run pack:plugin
 ./tts-kernel mcp --state ~/.dsh/tts-kernel
 
 # 关键文档
-# 内核：README.md、docs/ndjson-protocol.md、docs/mcp.md、docs/aria2-rpc.md
-# 插件：README.md、README.en.md、docs/ROADMAP.md、docs/publishing.md、CHANGELOG.md
-# 本文件：/root/TTS_STACK.md（本地综合文档）
+# 内核：README.md、README.en.md、docs/ndjson-protocol.md、docs/mcp.md、docs/aria2-rpc.md、docs/release-notes-next.md
+# 插件：README.md、README.en.md、docs/ROADMAP.md、docs/publishing.md、docs/RELEASE_NEXT.md、
+#       CHANGELOG.md、docs/catalog-entry.yml
+# 本文件：/root/dsh-chunk-download/docs/ARCHITECTURE.md（/root/TTS_STACK.md 为软链）
 ```

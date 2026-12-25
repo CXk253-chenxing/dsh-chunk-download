@@ -49,15 +49,29 @@
   - **GitHub mirrors**: `githubMirror` prefix / `githubMirrorAuto` built-in candidates merged into `mirrors` failover
   - **Post-processing**: `autoExtract` (zip / 7z / rar / tar*, Zip-Slip and symlink safe), `extractDir`, `extractDelete`,
     `category` / `autoClassify`, `postScript` (file path as argv[1] + `TTS_*` env vars, no shell), `webhooks` completion callback
-- **Auto-provisioned Go kernel**: a `bin/<os>-<arch>/tts-kernel` is bundled (linux-arm64 in this repo); on other
+- **Share-page / HTML protection (new)**: when a known netdisk/video share page falls back to direct download (no yt-dlp/resolver)
+  and the probe sees HTML, the task fails with a hint to install yt-dlp or use a resolver script instead of saving the page as
+  `completed` (`allowHTML: true` or a `.html/.htm` URL opts in; Range 206 and gzip HTML are detected). `allowHTML` /
+  `allowPrivateNetwork` are available as config and per-task options.
+- **SSRF guard (new)**: private/loopback/link-local/cloud-metadata/CGNAT targets are rejected by default (including redirects,
+  HLS/DASH segments and Metalink mirrors; dialing by resolved IP prevents DNS rebinding); loopback-origin tasks may use loopback;
+  set `allowPrivateNetwork: true` / `--allow-private` for LAN/NAS sources.
+- **Android support (new)**: `platformKey()`/`kernelAssetName()` detect Android (Termux, DSH Android container, `TTS_PLATFORM`),
+  bundle `bin/android-arm64/tts-kernel` and `bin/android-arm64/dsh-dl-rs`, and map Release assets `tts-kernel-android-*`.
+- **Kernel MCP (new)**: the kernel exposes `tts-kernel mcp` (MCP stdio server with `download/status/wait/control/probe/resolve/bt/verify/extensions/protocols`);
+  the plugin keeps its NDJSON `serve` access unchanged.
+- **Hardened startup / supply chain (new)**: `SHA256SUMS` verification for downloaded kernels is mandatory (fail-closed;
+  `allowUnverifiedKernel` opts out; custom download bases are verified too); downloaded kernels must report their own version;
+  Node installation verifies `SHASUMS256.txt` (`allowUnverifiedNode` opts out); version handshake warns on incompatible kernels.
+- **Auto-provisioned Go kernel**: a `bin/<os>-<arch>/tts-kernel` is bundled (linux-arm64 and android-arm64 in this repo); on other
   platforms (or if missing) the plugin downloads the matching binary from
   [TTS Kernel releases](https://github.com/CXk253-chenxing/tts-kernel/releases) and caches it under
   `~/.dsh/chunk-download/bin/<platform>/`. Override with config `kernel`, env `TTS_KERNEL` (legacy `DSH_DL_KERNEL`) or `kernelDownloadBase`
-- **Platforms**: `linux-arm64 / linux-x64 / linux-x86 (386)`, `darwin-arm64 / darwin-x64`, `win32-x64 / win32-x86 (386)`
+- **Platforms**: `android-arm64` (bundled/Termux/DSH Android container), `linux-arm64 / linux-x64 / linux-x86 (386)`, `darwin-arm64 / darwin-x64`, `win32-x64 / win32-x86 (386)`
   (x86 uses the kernel release 386 assets; auto-selected since 0.5.4. Rust tools exist for linux-arm64/x64 only; on x86
   `probe` falls back to Go `detect`)
 - **No Go / Rust / Cargo toolchain is needed at runtime**: the Go kernel and Rust tools are prebuilt binaries
-  (linux-arm64 is bundled; other platforms download and cache the kernel automatically). A Go environment is only
+  (linux-arm64 and android-arm64 are bundled; other platforms download and cache the kernel automatically). A Go environment is only
   needed to build the kernel from source; a stock Android device has no Go and still runs the prebuilt kernel.
 
 ## Speed (measured)
