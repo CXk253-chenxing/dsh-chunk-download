@@ -18,6 +18,7 @@
     下载内核要求任何来源都必须能自报版本，配合 `SHA256SUMS` fail-closed（自定义 `kernelDownloadBase` 也校验）。
   - **Android 运行支持**：`platformKey()` / `kernelAssetName()` 识别 Android（Termux/DSH Android 容器/`TTS_PLATFORM`），映射 `android-arm64` 等资产；
     随包新增 `bin/android-arm64/tts-kernel` 与 `bin/android-arm64/dsh-dl-rs`；Android CGO 二进制沙箱按当前 VmSize 设 `RLIMIT_AS`（固定 4GiB 会 OOM）。
+  - **内核新增 MCP stdio 服务**（`tts-kernel mcp`）：供 MCP 客户端直接调用下载内核（`download/status/wait/control/probe/resolve/bt/verify/extensions/protocols`，兼容 `chunk_download*` 别名）；插件仍使用原 NDJSON `serve` 访问，行为不变，两者独立运行（建议不同 `--state`）。
   - `docs/ROADMAP.md` 去掉已完成项；本地安全攻击测试扩展到 24 项（全部通过）；插件 `npm test` 51 项（50 pass / 1 可选跳过）。
 
 - **0.6.0 新增能力（2026-12-24，内核 + 插件同步）**：
