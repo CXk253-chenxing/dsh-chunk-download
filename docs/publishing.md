@@ -92,8 +92,12 @@ npm run pack:plugin      # -> dsh-chunk-download-<version>.tgz
 
 ## 6. npm / awesome-dsh-plugin（可选）
 
-- **npm**：包名 `dsh-chunk-download`；`npm login && npm publish`（`prepublishOnly` 会自动 `npm test`）。
-  验证 `npm view dsh-chunk-download version`、`npm i -g`。不要把内核/插件产物提交进 npm 包之外的路径。
+- **npm**：包名 `dsh-chunk-download`；凭证在 `/root/.npmrc`（**不要回显 token/写入文档/argv**）。
+  发布前：`npm whoami` → `npm pack --dry-run --json` 检查包内容（应包含 `cordis.patch.yml`、`CHANGELOG.md`、`bin/`、`rust/src`；
+  **不应包含** `rust/target`）→ `npm publish`（`prepublishOnly` 会自动 `npm test`）。
+  验证：`npm view dsh-chunk-download version`、`npm i -g dsh-chunk-download`。
+  当前 `package.json` 的 `files` 已整理：28 files / 包约 27.1MB / 解包约 72.3MB（含 linux-arm64+android-arm64 内核与 Rust 工具）。
+  发布顺序仍是内核 GitHub Release 先、插件 npm/GitHub Release 后。
 - **awesome-dsh-plugin**：条目用 [`docs/catalog-entry.yml`](catalog-entry.yml)（已更新到 0.6.0 描述），提到 `awesome-dsh-plugin/awesome-dsh-plugin` 的 `data/plugins/CXk253-chenxing__dsh-chunk-download.yml` 并开 PR。
 
 ## 7. 回滚 / 注意事项

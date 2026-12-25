@@ -25,7 +25,11 @@
     "docs/*.yml",
     "assets/*.svg",
     "bin",
-    "rust"
+    "rust/src",
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "cordis.patch.yml",
+    "CHANGELOG.md"
   ],
   "icon": "./icon.svg",
   "keywords": [

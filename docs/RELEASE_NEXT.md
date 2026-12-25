@@ -150,7 +150,18 @@ npm run pack:plugin
 - [ ] 旧 Release/tag 仍保留；docs/README/CHANGELOG 与 release 说明一致
 - [ ] 如发布 npm/目录：完成 `docs/publishing.md` 对应步骤
 
+## 5.1 npm 发布准备（可选，当前不执行）
+
+- 凭证在 `/root/.npmrc`（本地已有；**禁止回显 token/写入文档/argv**）。发布时先 `npm whoami` 确认身份；若过期再 `npm login`。
+- 已修正 `package.json` 的 `files`，确保 npm 包包含运行时必需文件且不含 `rust/target`：
+  - 包含：`index.js`、`client.js`、`lib/*.js`、`locale/*.json`、`icon.svg`、`cordis.patch.yml`、`README*.md`、`CHANGELOG.md`、`LICENSE`、`docs/*.md`、`docs/*.yml`、`assets/*.svg`、`bin`、`rust/src`、`rust/Cargo.toml`、`rust/Cargo.lock`
+  - 排除：`rust/target`（否则包会多 180MB+）、`.git`、`node_modules`、`*.tgz`
+- 当前本地 `npm pack --dry-run --json` 结果：28 files，包大小约 27.1MB，解包约 72.3MB（含 linux-arm64 + android-arm64 内核与 Rust 工具）。
+- 不要用 `npm publish` 代替 GitHub Release：先发内核 GitHub Release（含 Android 资产与 `SHA256SUMS`），再发插件 npm/GitHub Release。
+- 发布命令（届时才执行）：`npm pack --dry-run` → `npm publish`（`prepublishOnly` 会自动跑 `npm test`）→ `npm view dsh-chunk-download version` / `npm i -g dsh-chunk-download` 验证。
+- 若 npm 用户名/组织与 GitHub 不同，仍需 `package.json` 的 repository/homepage 指向 `CXk253-chenxing/dsh-chunk-download`。
+
 ## 6. 发布时涉及的文件清单
 
 - 内核：`main.go`（版本/usage）、`README.md`、`README.en.md`、`docs/mcp.md`、`docs/ndjson-protocol.md`、`CHANGELOG`（如有）、`SHA256SUMS`
-- 插件：`package.json`、`CHANGELOG.md`、`README.md`、`README.en.md`、`docs/publishing.md`、`docs/catalog-entry.yml`、`docs/ARCHITECTURE.md`、`docs/RELEASE_NEXT.md`、`cordis.patch.yml`、`bin/*` 内置产物
+- 插件：`package.json`（`files`/版本）、`CHANGELOG.md`、`README.md`、`README.en.md`、`docs/publishing.md`、`docs/catalog-entry.yml`、`docs/ARCHITECTURE.md`、`docs/RELEASE_NEXT.md`、`cordis.patch.yml`、`bin/*` 内置产物
