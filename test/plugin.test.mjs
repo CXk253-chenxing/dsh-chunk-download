@@ -1075,3 +1075,16 @@ test('安全：共享 extractDir 时移除一个任务不会删掉另一个任�
     await fsp.rm(root, { recursive: true, force: true })
   }
 })
+
+test('安全：allowedDirRoots 显式配置含空项/非数组时拒绝启动（禁止白名单失效开放）', async () => {
+  const root = await makeTempDir()
+  const { ctx, dispose } = createFakeContext()
+  try {
+    assert.throws(() => apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), allowedDirRoots: ['', '   '] }), /allowedDirRoots/)
+    assert.throws(() => apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), allowedDirRoots: ['/ok', ''] }), /allowedDirRoots/)
+    assert.throws(() => apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), allowedDirRoots: '/tmp' }), /allowedDirRoots/)
+  } finally {
+    await dispose()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})

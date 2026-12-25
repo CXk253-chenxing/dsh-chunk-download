@@ -7,8 +7,9 @@ import zlib from 'node:zlib'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { apply } from '../index.js'
+import { platformKey } from '../lib/kernel.js'
 
-const BIN = process.env.TTS_KERNEL || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bin/linux-arm64/tts-kernel')
+const BIN = process.env.TTS_KERNEL || path.resolve(path.dirname(fileURLToPath(import.meta.url)), `../bin/${platformKey()}/tts-kernel`)
 const results = []
 function check(name, cond, detail = '') {
   results.push({ name, ok: !!cond, detail })
@@ -62,6 +63,7 @@ const server = http.createServer(async (req, res) => {
     if (!b) { res.writeHead(404); res.end('no'); return }
     res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': b.length }); res.end(b); return
   }
+  if (p === '/html') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<html><body>share page</body></html>'); return }
   res.writeHead(404); res.end('no')
 })
 const files = new Map()
@@ -262,6 +264,27 @@ console.log(JSON.stringify({ url: 'https://example.com/x.bin', name: 'x.bin', he
   const injectedLine = uiText.split('\n').some((l) => l.startsWith('2026-01-01 FAKE LOG INJECTED'))
   check('ui-log 换行被单行化（防日志注入）', !injectedLine && uiRes.res.status === 200, uiText.slice(0, 200))
 
+  // 20. HTML 页面（分享页/错误页）默认不下载
+  const htmlRun = await runCmd(BIN, ['fetch', `${base}/html`, '--dir', path.join(root, 'html-out'), '--state', path.join(root, 's-html')])
+  check('HTML 页面默认拒绝（不把网页当文件）', htmlRun.code !== 0 && /HTML 页面|分享页面/.test(htmlRun.stderr + htmlRun.stdout), `code=${htmlRun.code} out=${(htmlRun.stderr + htmlRun.stdout).slice(0, 200)}`)
+
+  // 21. 网盘分享页解析未命中 → sharePage 提示
+  const spOut = await serveUntil(BIN, ['serve', '--state', path.join(root, 's-share')], '{"op":"resolve","rid":"sp","url":"https://pan.baidu.com/s/1abc"}\n', /"sharePage":true/, 8000)
+  check('网盘分享页 auto 未解析时返回 sharePage 提示', /"sharePage":true/.test(spOut), spOut.slice(0, 300))
+
+  // 22. HTML 页面下载在插件链路里也不会静默成功（内核返回失败，插件如实上报）
+  const htmlTask = await download.execute({ url: `${base}/html`, filename: 'page.bin', waitMs: 15000 }).catch((e) => ({ thrown: String(e?.message ?? e) }))
+  const htmlTempOk = htmlTask.thrown ? /HTML/.test(htmlTask.thrown) : htmlTask.task?.status === 'failed' && /HTML/.test(String(htmlTask.task?.error || ''))
+  check('HTML 页面下载不静默成功（插件链路）', htmlTempOk, JSON.stringify(htmlTask).slice(0, 260))
+
+  // 23. 私网/云元数据 SSRF 直接拒绝
+  const ssrfRun = await runCmd(BIN, ['fetch', 'http://169.254.169.254/latest/meta-data/', '--dir', path.join(root, 'ssrf-out'), '--state', path.join(root, 's-ssrf')])
+  check('SSRF 拒绝云元数据/内网地址', ssrfRun.code !== 0 && /SSRF/.test(ssrfRun.stderr + ssrfRun.stdout), `code=${ssrfRun.code} out=${(ssrfRun.stderr + ssrfRun.stdout).slice(0, 200)}`)
+
+  // 24. 白名单空值 fail-closed
+  const allowEmpty = await runCmd(BIN, ['fetch', `${base}/files/a.bin`, '--dir', path.join(root, 'allow-empty'), '--allow-dir', '', '--state', path.join(root, 's-empty')])
+  check('--allow-dir 空值拒绝启动（禁止失效开放）', allowEmpty.code !== 0 && /allow-dir/.test(allowEmpty.stderr + allowEmpty.stdout), `code=${allowEmpty.code} out=${(allowEmpty.stderr + allowEmpty.stdout).slice(0, 200)}`)
+
 } catch (e) {
   console.log('ATTACK SUITE ERROR:', e?.stack || e)
 } finally {
@@ -278,6 +301,30 @@ if (passed !== results.length) {
 }
 
 // ---- helpers ----
+// 启动 serve，写入一行命令，等到输出匹配 pattern（或超时）后杀掉；用于异步长操作（resolve）。
+function serveUntil(bin, args, input, pattern, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    const child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+    let out = ''
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      try { child.kill('SIGKILL') } catch {}
+      resolve(out)
+    }
+    const timer = setTimeout(finish, timeoutMs)
+    const onData = (d) => {
+      out += d
+      if (pattern.test(out)) finish()
+    }
+    child.stdout.on('data', onData)
+    child.stderr.on('data', (d) => { out += d })
+    child.on('exit', finish)
+    try { child.stdin.write(input) } catch {}
+  })
+}
 function runCmd(bin, args, input = null) {
   return new Promise((resolve) => {
     const child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'] })
@@ -308,11 +355,17 @@ async function waitPort(child) {
     child.on('exit', () => { if (!done) { done = true; clearTimeout(t); resolve(null) } })
   })
 }
-function postStatus(url, headers, body) {
-  return new Promise((resolve) => {
-    const u = new URL(url)
-    const req = http.request({ hostname: u.hostname, port: u.port, path: u.pathname, method: 'POST', agent: false, headers: { 'content-type': 'application/json', connection: 'close', ...headers } }, (res) => { res.resume(); resolve(res.statusCode) })
-    req.on('error', () => resolve(0))
-    req.end(body)
-  })
+async function postStatus(url, headers, body) {
+  // RPC 监听日志先于真正 listen 输出，首次连接可能 ECONNREFUSED/ECONNRESET：短暂重试
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const code = await new Promise((resolve) => {
+      const u = new URL(url)
+      const req = http.request({ hostname: u.hostname, port: u.port, path: u.pathname, method: 'POST', agent: false, headers: { 'content-type': 'application/json', connection: 'close', ...headers } }, (res) => { res.resume(); resolve(res.statusCode) })
+      req.on('error', () => resolve(0))
+      req.end(body)
+    })
+    if (code !== 0) return code
+    await new Promise((r) => setTimeout(r, 150))
+  }
+  return 0
 }

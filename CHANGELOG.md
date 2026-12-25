@@ -6,6 +6,20 @@
 
 跨度较大的一次更新（NDJSON 协议不变，插件仍走 NDJSON over stdio）：
 
+- **0.6.0 补强（2026-12-25，内核优先）**：
+  - **网盘分享页不再静默下载 HTML**：`looksLikeSharePage` 命中（百度/夸克/123pan/阿里/蓝奏等）且没装 yt-dlp 时，不再把分享页当文件下；
+    内核探测到 HTML 分享页/错误页时任务明确失败并提示「需要 yt-dlp 或解析脚本」（`allowHTML` 显式放行；`.html/.htm` 链接视为用户明确要网页）。
+  - **Content-Disposition 文件名解码**：支持 `filename*=ISO-8859-1''...`（UTF-8/Latin-1/CP1252）与 MIME encoded-word（`=?UTF-8?B?...?=` / `Q`）。
+  - **单流 gzip 解压**：服务器无视 `Accept-Encoding: identity` 返回 `Content-Encoding: gzip` 时正确解压（进度/总大小按解压后）。
+  - **SSRF 防护**：默认拒绝私网/回环/链路本地/云元数据（含重定向目标、HLS/DASH 分片、Metalink 镜像；DNS 重绑定通过安全拨号检查）；
+    `allowPrivateNetwork` / `--allow-private` 显式放行（回环源任务自身默认允许回环）；`TTS_ALLOW_PRIVATE_NETWORK=1` 供测试。
+  - **白名单 fail-closed**：`allowedDirRoots`/`allowedLocalRoots` 显式配置含空项或非数组时直接拒绝启动；内核 `--allow-dir` 全空/非法也启动失败。
+  - **版本兼容检查**：内核新增 NDJSON `version` op（`version/api/minPlugin`），插件启动时握手并告警不兼容/旧内核；
+    下载内核要求任何来源都必须能自报版本，配合 `SHA256SUMS` fail-closed（自定义 `kernelDownloadBase` 也校验）。
+  - **Android 运行支持**：`platformKey()` / `kernelAssetName()` 识别 Android（Termux/DSH Android 容器/`TTS_PLATFORM`），映射 `android-arm64` 等资产；
+    随包新增 `bin/android-arm64/tts-kernel` 与 `bin/android-arm64/dsh-dl-rs`；Android CGO 二进制沙箱按当前 VmSize 设 `RLIMIT_AS`（固定 4GiB 会 OOM）。
+  - `docs/ROADMAP.md` 去掉已完成项；本地安全攻击测试扩展到 24 项（全部通过）；插件 `npm test` 51 项（50 pass / 1 可选跳过）。
+
 - **0.6.0 新增能力（2026-12-24，内核 + 插件同步）**：
   - **Resolver 解析接口**：`resolver`（`auto`/`ytdlp`/`js`/`command`/`none`）+ `resolverPath`/`resolverScript`/`resolverCommand`/`resolverArgs`，
     支持视频页、播放列表（`playlist`）、网盘分享（`netdisk`）解析；解析结果（直链/标题/请求头/镜像）仍交给现有内核下载；

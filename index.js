@@ -29,7 +29,7 @@ import path from 'node:path'
 import fsp from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { KernelClient, ensureKernelBinary, platformKey, DEFAULT_KERNEL_VERSION } from './lib/kernel.js'
+import { KernelClient, ensureKernelBinary, platformKey, DEFAULT_KERNEL_VERSION, isKernelVersionCompatible, KERNEL_NDJSON_API } from './lib/kernel.js'
 import { formatTaskBlock, formatTaskList, formatSpeed } from './lib/format.js'
 
 export const name = 'chunk-download'
@@ -69,6 +69,19 @@ function resolveOptions(config = {}) {
   const str = (key, fallback) => (typeof config[key] === 'string' && config[key].trim() ? config[key].trim() : fallback)
   const num = (key, fallback) => (Number.isFinite(Number(config[key])) ? Number(config[key]) : fallback)
   const list = (key) => (Array.isArray(config[key]) ? config[key].filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()) : [])
+  // 白名单 fail-closed：显式配置了 allowedDirRoots / allowedLocalRoots 但包含空项或全为空时禁止启动，避免退化
+  // 成「无限制」。未配置（undefined/null）或显式空数组 [] 才使用默认目录。
+  const validateRootList = (key) => {
+    const raw = config[key]
+    if (raw === undefined || raw === null) return
+    if (!Array.isArray(raw)) throw new Error(`${key} 配置必须是字符串数组（拒绝失效开放）`)
+    if (raw.length === 0) return
+    for (const item of raw) {
+      if (typeof item !== 'string' || !item.trim()) throw new Error(`${key} 配置包含空/非法项，拒绝启动（禁止白名单失效开放）`)
+    }
+  }
+  validateRootList('allowedDirRoots')
+  validateRootList('allowedLocalRoots')
   return {
     kernel: str('kernel', ''),
     kernelDownloadBase: str('kernelDownloadBase', ''),
@@ -97,6 +110,10 @@ function resolveOptions(config = {}) {
     allowedDirRoots: list('allowedDirRoots'),
     // 安全：允许作为本地 .torrent/.meta4 源路径的目录根（留空 = 同 allowedDirRoots）
     allowedLocalRoots: list('allowedLocalRoots'),
+    // 安全：允许访问内网/回环/链路本地地址（默认 false，防 SSRF；局域网下载可显式开启）
+    allowPrivateNetwork: config.allowPrivateNetwork === true,
+    // 安全：允许下载 HTML 页面（默认 false，避免把分享页/错误页当文件）
+    allowHTML: config.allowHTML === true,
     // 安全：web 路由同源校验（默认开）；webToken 非空时还要求 x-chunk-download-token 头
     webAuth: config.webAuth !== false,
     webToken: str('webToken', ''),
@@ -121,6 +138,7 @@ function resolveOptions(config = {}) {
     nodeVersion: str('nodeVersion', 'v22.14.0'),
     nodeDownloadBase: str('nodeDownloadBase', 'https://nodejs.org/dist'),
     allowUnverifiedNode: config.allowUnverifiedNode === true,
+    allowUnverifiedKernel: config.allowUnverifiedKernel === true,
     // 生态扩展清单（内核 --extension）：JSON 文件路径列表
     extensions: list('extensions'),
   }
@@ -258,6 +276,7 @@ export function apply(ctx, config = {}) {
   for (const prefix of options.mirrorPrefixes) serveArgs.push('--mirror-prefix', prefix)
   for (const host of options.overseasHosts) serveArgs.push('--overseas-host', host)
   for (const ext of options.extensions) serveArgs.push('--extension', ext)
+  if (options.allowPrivateNetwork) serveArgs.push('--allow-private')
 
   /** 运行期状态（内核事件/列表的缓存 + 插件级隐藏/导出记录）。 */
   const state = {
@@ -418,7 +437,7 @@ export function apply(ctx, config = {}) {
           return baseFetch(url, { ...init, signal })
         }
         const ensured = await ensureKernelBinary({
-          config: { kernel: options.kernel, kernelDownloadBase: options.kernelDownloadBase, kernelVersion: options.kernelVersion },
+          config: { kernel: options.kernel, kernelDownloadBase: options.kernelDownloadBase, kernelVersion: options.kernelVersion, allowUnverifiedKernel: options.allowUnverifiedKernel },
           stateDir: options.stateDir,
           log: (level, message) => { if (!disposed) log(level, message) },
           fetchImpl,
@@ -447,6 +466,20 @@ export function apply(ctx, config = {}) {
       })
       kernel.start()
       log('info', `插件已加载（Go 内核 ${kernelBinary}，来源 ${kernelSource || '未知'}，启动耗时 ${Date.now() - initStarted}ms）：默认 ${options.connections} 连接，下载目录 ${options.dir}，同时 ${options.maxConcurrentTasks || '不限'} 个任务，限速 ${options.speedLimit ? formatSpeed(options.speedLimit) : '不限'}`)
+      // 版本兼容性检查：内核启动后握手 version；不兼容（或旧内核没有 version op）只告警，不阻塞插件加载。
+      kernel.request({ op: 'version' }, 5000).then((res) => {
+        if (res?.ev === 'version') {
+          const want = options.kernelVersion || DEFAULT_KERNEL_VERSION
+          if (!isKernelVersionCompatible(res.version, want)) {
+            log('warn', `内核版本 ${res.version || '未知'} 与插件期望 ${want} 不兼容（同系列且不低于期望）；请更新插件或内核`)
+          }
+          if (Number.isFinite(Number(res.api)) && Number(res.api) > KERNEL_NDJSON_API) {
+            log('warn', `内核 NDJSON API ${res.api} 高于插件支持的 ${KERNEL_NDJSON_API}：请更新插件以匹配内核`)
+          }
+        } else if (res?.ev === 'error' && /unknown op|未知|unknown/i.test(String(res.message || ''))) {
+          log('warn', '内核不支持 version 握手（旧内核），版本兼容性未验证；建议更新内核')
+        }
+      }).catch(() => {})
       // 启动探活：内核拉起后应很快能回应 list；超时只告警（不阻塞插件加载），
       // 避免出现「插件像是卡住了但没有任何原因」的情况。
       kernel.request({ op: 'list' }, 8000).then((res) => {
@@ -740,6 +773,8 @@ export function apply(ctx, config = {}) {
   }
 
   function withinRoots(target, roots = allowedDirRoots) {
+    // 白名单为空视为配置失效：拒绝一切路径（fail-closed），绝不退化为不限制
+    if (!Array.isArray(roots) || roots.length === 0) return false
     const real = realResolve(target)
     return roots.some((root) => {
       const rr = realResolve(root)
@@ -892,6 +927,8 @@ export function apply(ctx, config = {}) {
       githubMirror: str(input.githubMirror) || options.githubMirror || undefined,
       githubMirrorAuto: bool(input.githubMirrorAuto) ?? (options.githubMirrorAuto ? true : undefined),
       muxMode: enumOf(input.muxMode ?? options.muxMode, ['auto', 'purego', 'ffmpeg', 'none']),
+      allowPrivateNetwork: bool(input.allowPrivateNetwork) ?? (options.allowPrivateNetwork ? true : undefined),
+      allowHTML: bool(input.allowHTML) ?? (options.allowHTML ? true : undefined),
     }
     if (!o.name) delete o.name
     for (const key of Object.keys(o)) if (o[key] === undefined) delete o[key]
@@ -1458,6 +1495,8 @@ export function apply(ctx, config = {}) {
     sshHostKey: { type: 'string', description: 'SFTP 主机公钥（authorized_keys 行或 SHA256 指纹；不填则用 known_hosts 校验）' },
     sshKnownHosts: { type: 'string', description: 'SFTP known_hosts 路径（默认 ~/.ssh/known_hosts）' },
     sshInsecureIgnoreHostKey: { type: 'boolean', description: '不推荐：显式关闭 SFTP 主机密钥校验（仅测试/受控环境）' },
+    allowPrivateNetwork: { type: 'boolean', description: '允许访问内网/回环/链路本地地址（默认 false：SSRF 防护拒绝私网；局域网下载/测试再显式开启）' },
+    allowHTML: { type: 'boolean', description: '允许下载返回 HTML 的页面（默认 false：分享页/错误页 HTML 会被拒绝；URL 以 .html/.htm 结尾视为明确要网页）' },
     resolver: { type: 'string', enum: ['auto', 'ytdlp', 'js', 'command', 'none'], description: '解析器：auto（默认，仅视频页/播放列表/网盘链接自动调 yt-dlp）/ ytdlp / js（node 脚本）/ command（自定义可执行文件）/ none' },
     resolverPath: { type: 'string', description: 'yt-dlp 可执行文件路径（默认从 PATH 找）' },
     resolverScript: { type: 'string', description: 'JS 解析脚本路径（node 执行，stdout 输出 JSON：{"url":...} 或 {"entries":[...]} 或数组）' },
@@ -1736,6 +1775,7 @@ export function apply(ctx, config = {}) {
         excludePattern: { type: 'array', items: { type: 'string' }, description: '排除通配' },
         ftpsInsecure: { type: 'boolean', description: 'FTPS/FTPES 跳过证书校验' },
         headers: { type: 'object', additionalProperties: true, description: '请求头（解析页面时使用）' },
+        allowPrivateNetwork: { type: 'boolean', description: '允许解析时访问内网/回环地址（默认 false：SSRF 防护）' },
       },
       required: ['url'],
       additionalProperties: false,
@@ -1776,12 +1816,17 @@ export function apply(ctx, config = {}) {
         lines.push(`  ${i + 1}. ${it.name ? `${it.name} — ` : ''}${it.url}${it.relDir ? `  → 子目录 ${it.relDir}` : ''}`)
       })
       if (items.length > 50) lines.push(`  … 还有 ${items.length - 50} 条`)
-      if (items.length === 0) lines.push('  （没有解析到可用链接；可能是直链、解析器未命中，或该链接需要显式指定 resolver）')
+      if (items.length === 0 && res.sharePage === true) {
+        lines.push('  这是网盘/视频分享页面：需要 yt-dlp 或解析脚本才能解析直链（直接下载会被内核拒绝，避免把分享页 HTML 当文件）。')
+        lines.push('  可安装 yt-dlp/设置 resolverPath，或用 resolver=js/command 提供解析脚本。')
+      } else if (items.length === 0) {
+        lines.push('  （没有解析到可用链接；可能是直链、解析器未命中，或该链接需要显式指定 resolver）')
+      }
       if (redacted) lines.push('  （部分敏感请求头已脱敏；用 chunk_download 带同样的 resolver 参数下载时内核会自动带上真实请求头）')
       if (String(args.resolver ?? options.resolver ?? '').toLowerCase() === 'js' && !resolveNodeBinary()) {
         lines.push('  （当前未安装 Node.js：本次由内核内置 goja 沙箱执行；需要 Node API 可调用 chunk_download_control {action:"install-node"}）')
       }
-      return { ok: true, count: safeItems.length, items: safeItems, text: lines.join('\n') }
+      return { ok: true, count: safeItems.length, items: safeItems, sharePage: res.sharePage === true, text: lines.join('\n') }
     },
   })
 

@@ -121,6 +121,10 @@ test('kernelAssetName：插件平台键 → 内核 Release 资产名（x64 映�
   assert.equal(kernelAssetName('win32', 'arm64'), 'tts-kernel-windows-arm64.exe')
   assert.equal(kernelAssetName('linux', 'ia32'), 'tts-kernel-linux-386')
   assert.equal(kernelAssetName('win32', 'ia32'), 'tts-kernel-windows-386.exe')
+  // Android 资产：android-arm64 / android-arm / android-amd64 / android-386
+  assert.equal(kernelAssetName('android', 'arm64'), 'tts-kernel-android-arm64')
+  assert.equal(kernelAssetName('android', 'x64'), 'tts-kernel-android-amd64')
+  assert.equal(kernelAssetName('android', 'ia32'), 'tts-kernel-android-386')
 })
 
 test('platformKey：x86（ia32）平台键为 linux-x86 / win32-x86（不再误判成 x64）', () => {
@@ -130,6 +134,7 @@ test('platformKey：x86（ia32）平台键为 linux-x86 / win32-x86（不再误�
   assert.equal(platformKey('win32', 'ia32'), 'win32-x86')
   assert.equal(platformKey('win32', 'x64'), 'win32-x64')
   assert.equal(platformKey('darwin', 'x64'), 'darwin-x64')
+  assert.equal(platformKey('android', 'arm64'), 'android-arm64')
 })
 
 test('ensureKernelBinary：默认按 kernelVersion pin 下载（releases/download/<ver>/<asset>）', async () => {
@@ -194,7 +199,7 @@ test('ensureKernelBinary：找到兼容内核就复用（同系列非破坏性�
 
     // 期望 0.6.0，实际 0.5.9 → 不兼容，跳过本地去下载（用自定义 base 模拟下载）
     const incompat = await mk('tts-kernel-old', '0.5.9')
-    const buf = Buffer.alloc(1024 * 1024 + 16, 3)
+    const buf = fakeKernelScript('0.6.0')
     let seen = ''
     const bufSum = createHash('sha256').update(buf).digest('hex')
     const r2 = await ensureKernelBinary({
@@ -417,6 +422,31 @@ test('ensureKernelBinary：自带内核缺少可执行位时自动补权限，�
     assert.equal(res.source, 'local', '补权限后应直接可用，而不是去网络下载')
     const st = await fsp.stat(bin)
     assert.ok((st.mode & 0o111) !== 0, '应自动补上可执行位')
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('ensureKernelBinary：SHA256SUMS 缺失/不匹配默认 fail-closed（发布摘要校验）', async () => {
+  const root = await makeTempDir()
+  const buf = fakeKernelScript('0.6.0')
+  const wrong = '0'.repeat(64)
+  const mkFetch = (sumsText) => async (url) => {
+    if (String(url).includes('SHA256SUMS')) return sumsText === null ? { ok: false, status: 404 } : { ok: true, status: 200, text: async () => sumsText }
+    return { ok: true, status: 200, arrayBuffer: async () => buf }
+  }
+  try {
+    // 缺失
+    const missing = await ensureKernelBinary({ config: { kernelVersion: 'v0.6.0' }, stateDir: path.join(root, 's1'), localResolver: () => '', fetchImpl: mkFetch(null) })
+    assert.equal(missing.source, 'none')
+    assert.match(String(missing.error), /SHA256SUMS/)
+    // 不匹配
+    const bad = await ensureKernelBinary({ config: { kernelVersion: 'v0.6.0' }, stateDir: path.join(root, 's2'), localResolver: () => '', fetchImpl: mkFetch(`${wrong}  ${kernelAssetName()}\n`) })
+    assert.equal(bad.source, 'none')
+    assert.match(String(bad.error), /SHA-256 校验失败/)
+    // 显式 allowUnverifiedKernel 才放行（仅测试显式配置）
+    const allowed = await ensureKernelBinary({ config: { kernelVersion: 'v0.6.0', allowUnverifiedKernel: true }, stateDir: path.join(root, 's3'), localResolver: () => '', fetchImpl: mkFetch(null) })
+    assert.equal(allowed.source, 'download')
   } finally {
     await fsp.rm(root, { recursive: true, force: true })
   }

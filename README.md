@@ -38,6 +38,9 @@
   `chunk_download_probe`（Rust） · `chunk_download_verify`（Rust） · `chunk_download_resolve`（只解析不下载） · `chunk_download_bt`（BT tracker/peer/分片统计）
 - **0.6.0 新增**：
   - **解析器（resolver）**：`resolver: auto|ytdlp|js|command|none` + `resolverScript` / `resolverCommand` / `resolverPath`；支持视频页、播放列表（`playlist`）、网盘分享（`netdisk`）解析，解析结果仍交给内核下载（`chunk_download_resolve` 可只解析）；
+  - **分享页/HTML 防误下**：已知网盘分享页没装 yt-dlp/解析脚本时，探测到 HTML 会明确失败并提示需要解析器，不再把网页当文件显示 completed（`allowHTML` 可显式放行；`.html/.htm` 链接除外）；
+  - **SSRF 防护**：默认拒绝内网/回环/链路本地/云元数据及重定向/子请求目标，局域网下载可设 `allowPrivateNetwork: true`；
+  - **Android 支持**：识别 Android（Termux / DSH Android 容器 / `TTS_PLATFORM`），使用随包的 `bin/android-arm64/tts-kernel` 与 `dsh-dl-rs`，并映射内核 Release 的 `tts-kernel-android-*` 资产；
     JS 脚本默认用内核内置 **goja 沙箱**执行（不需要 Node.js），`jsRuntime: auto|goja|node` 可选；没有 Node.js 时首次使用会提示是否下载（`chunk_download_control {action:"install-node"}`）
   - **内置纯 Go DASH 音视频合并**：默认不再依赖外部 `ffmpeg`（`muxMode: auto|purego|ffmpeg|none`；auto 先纯 Go、失败回退 ffmpeg、再保留分离轨）
   - **BT 管理增强**：`trackers[]` 自定义 tracker、`trackerSubscriptions[]` 订阅（文本/JSON/bencode 自动拉取合并）、`autoSeed` 下载完成后转后台做种、`seedOnly`；`chunk_download_bt` 与 `chunk_download_status` 可看 peer / 分片 / 流量统计
