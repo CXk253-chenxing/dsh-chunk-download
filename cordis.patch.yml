@@ -29,8 +29,8 @@
         dir: ''
         # 单任务默认并发连接数（1~64；CDN 限 IP 连接数时调低）
         connections: 16
-        # 最小分片字节
-        minSegmentSize: 1048576
+        # 最小分片字节（默认 512KiB；小文件也能切成多段用满连接数）
+        minSegmentSize: 524288
         # 同时最多跑几个任务，其余排队
         maxConcurrentTasks: 2
         # 每 host 最大连接数（>= connections 才不限制）

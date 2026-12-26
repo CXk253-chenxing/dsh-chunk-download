@@ -50,8 +50,13 @@
     passed via environment variables, never argv. Segment concurrency raised to 16.
   - **Download speed**: HTTP primary/mirror probes run concurrently, clients/transports are reused across tasks by
     security/routing key, transport read buffer is 256KiB, small-file H1/H2 sampling uses less traffic, and the default
-    min segment size is 512KiB. DASH segments stream to disk and video/audio tracks download in parallel. FTP/SFTP use
-    a 1MiB buffer (SFTP uses `File.WriteTo` with concurrent reads). BT/ED2K peer and connection limits were raised.
+    min segment size is 512KiB. DASH segments stream to disk and video/audio tracks download in parallel. FTP supports
+    multi-connection range downloads with per-segment resume (fallback to a single connection when REST is unavailable);
+    FTP/SFTP use a 1MiB buffer (SFTP uses `File.WriteTo` with concurrent reads). BT/ED2K peer and connection limits were raised.
+  - **Runtime switches (CLI / MCP)**: `tts-kernel config` and the MCP `config` tool support get/set/unset/toggle/reset for
+    `allowPrivateNetwork`, `allowHTML`, `maxConcurrent`, `globalRate`, `hostLimit`, `connections`, `minSegmentSize`,
+    `httpMode`, `muxMode`, `proxy`, `autoProxy`, `resolver`, `jsRuntime`, `githubMirrorAuto`, `verifyResume`; values persist
+    in `stateDir/settings.json` and apply to new tasks (rate/concurrency/hostLimit take effect immediately).
   - **BT management**: custom `trackers[]`, `trackerSubscriptions[]` (text/JSON/bencode, fetched and merged), `autoSeed`
     (seeds in the background after completion), `seedOnly`; `chunk_download_bt` / status show peer, piece and traffic stats
   - **FTP / FTPES directory trees and recursive downloads**: `recursive`, `maxDepth`, `maxFiles`, `includePattern` /

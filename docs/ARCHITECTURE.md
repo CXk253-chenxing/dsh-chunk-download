@@ -129,7 +129,7 @@
 - 测试：`npm test`（`node --test test/plugin.test.mjs test/kernel.test.mjs test/client.test.mjs test/render.test.mjs`）
 - 打包：`npm run pack:plugin` → `dsh-chunk-download-0.6.0.tgz`（排除 `.git`、`rust/target`、`node_modules`、`*.tgz`；包含 `bin`、`rust` 源码）
 - npm 发布准备（可选，暂未发布）：`package.json` 的 `files` 已整理为 `index.js/client.js/lib/locale/icon.svg/cordis.patch.yml/README*/CHANGELOG.md/LICENSE/docs/assets/bin/rust/src/Cargo.toml/Cargo.lock`，
-  不含 `rust/target`；`npm pack --dry-run` 当前 31 files、约 27.2MB tarball / 72.5MB 解包；凭证在本机 `/root/.npmrc`（不回显，发布时 `npm whoami` 验证）。
+  不含 `rust/target`；`npm pack --dry-run` 当前 32 files、约 27.3MB tarball / 72.8MB 解包；凭证在本机 `/root/.npmrc`（不回显，发布时 `npm whoami` 验证）。
 - Rust 工具：
   ```bash
   cd rust && cargo build --release                     # Linux host 原生
@@ -313,6 +313,8 @@
 - **DASH mux 内存峰值**：Go `mp4ff.DecodeFile` 会把两条输入轨整文件读入内存；`muxMode=auto` 先调用随包 Rust `dsh-dl-rs mux`（只存 sample 元数据、逐 sample 读写），失败再回退纯 Go/ffmpeg。Rust 工具由插件通过 `TTS_RUST_TOOL` 注入内核子进程环境；找不到时保持 Go 回退。
 - **HTTP 分片读路径开销**：旧实现每 64KiB 做一次 throttle（两个互斥锁）、一次 ts.mu 进度更新和一次 WriteAt；高带宽/弱设备/proot 下开销明显。现在 256KiB 读缓冲、不限速时 Limiter 无锁快路径、进度按 1MiB/100ms 批量落账；完成标记与最后一批进度同锁提交，避免 ticker 存下「Complete=true 但 Done 偏小」；work-stealing 缩小 End 时进度按 SegmentTotal 截断。每连接多占 256KiB 缓冲。
 - **下载速度优化（2026-12-26 第二轮）**：HTTP 主源/镜像并发探测（8 并发）、client/Transport 跨任务缓存（键含 HTTP 模式/allowPrivate/allowLoopback/proxy/autoProxy/overseasHosts）、Transport 读缓冲 256KiB、H1/H2 采样按大小降到 32–128KiB、默认分片 512KiB；DASH 分片流式写盘 + 双轨并行（3:1 连接拆分）+ 并发 16；HLS 并发 16 + AES 自适应（<4MiB Go 流式，≥4MiB Rust 流式，Rust 需 `aes_armv8` 硬件加速，项目 `rust/.cargo/config.toml` 已配置）；FTP/SFTP 1MiB 缓冲，SFTP `File.WriteTo` 并发预读；BT 单种连接 80/半开 40/未验证 128MiB/拨号 50/s；ED2K 会话连接 50/peer 池 300/每秒连接 20。注意每连接多占 256KiB 读缓冲 + 256KiB Transport 读缓冲。
+- **FTP 多连接分片**：`downloadFTP` 在支持 `REST` 且文件 ≥2×`minSegmentSize` 时走 `downloadFTPSegmented`：每个 worker 独立 FTP 控制连接，`REST` 偏移 + `RetrFrom` 只读本段长度，段进度写入 `task.Segments`（可持久化/续传）；`REST` 探测失败/`Connections=1`/续传是单连接任务时回退原单连接逻辑。主连接在进入多连接前关闭，避免占用额外连接配额。
+- **CLI/MCP 运行时开关**：`tts-kernel config` 与 MCP `config` 工具（get/set/unset/toggle/reset）读写 `<stateDir>/settings.json`；键覆盖 allowPrivateNetwork/allowHTML/maxConcurrent/globalRate/hostLimit/connections/minSegmentSize/httpMode/muxMode/proxy/autoProxy/resolver/jsRuntime/githubMirrorAuto/verifyResume。引擎构造时加载；`Add`/`AddAuto`/`ExpandAdd`/`AddResolved` 把默认值填进新任务（任务显式值优先，布尔开关为 OR 语义）；并发/限速/hostLimit 立即生效。注意 CLI/MCP 要与目标内核实例使用相同 `--state`。
 - **HLS 分片内存峰值**：旧实现 `hlsSegmentBytes` 把每个分片整段读入内存（上限 64MiB）再整段 AES 解密，最多 8 并发时峰值可能数百 MiB。现在 `hlsSegmentToFile` 流式写盘；AES-128 按大小自适应：<4MiB 用 Go 的 `streamHLSAES128`（ARMv8 硬件 AES 约 620MB/s），≥4MiB 用 `dsh-dl-rs decrypt`（stdin 密文，密钥/IV 走环境变量；启用 `aes_armv8` 后约 120MB/s），Rust 缺失回退 Go；Go 网络客户端仍负责 SSRF 校验、Range、请求头与代理。
 - **Range + gzip**：分段无法直接解压；probe 发现 gzip 强制 `SupportsRange=false` 走单流，`downloadSingle` 解压，`Total` 以解压后为准。
 - **goja 默认与退出**：goja 没有 `setTimeout`，测试脚本不能用；`process.exit(0)` 要视为成功；默认 `jsRuntime` 只能用 goja，脚本 require 时抛 `NEED_NODE`（不得静默回退 node）；`auto` 才回退。

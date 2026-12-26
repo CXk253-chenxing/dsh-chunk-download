@@ -11,7 +11,7 @@
 | HTTP 启动/连接 | 主源与镜像并发探测（最多 8 个）；`http.Client`/`Transport` 按安全键跨任务复用；Transport 读缓冲 256KiB；H1/H2 采样 32/64/128KiB；默认 `minSegmentSize` 512KiB | 并发探测回归测试、client 缓存键测试、全部现有用例 |
 | DASH | 分片流式写盘（并发上限 16）；视频/音频双轨并行（3:1 连接拆分）；去掉中间文件 fsync | DASH 用例 + 双轨并行屏障测试 |
 | HLS | 分片流式落盘；并发 8→16；AES-128 自适应：<4MiB Go 流式、≥4MiB Rust 流式（`aes_armv8` 硬件加速，缺失回退 Go） | HLS VOD/直播/AES/大分片/Rust 路径测试 |
-| FTP/SFTP | 共享拷贝 1MiB 缓冲 + 批量进度；SFTP 用 `File.WriteTo` 并发预读（最多 64 个在途请求） | FTP/SFTP 下载、续传、主机密钥、目录树用例 |
+| FTP/SFTP | FTP 多连接分片下载（独立控制连接 + REST，段状态持久化/续传；不支持 REST 回退单连接）；共享拷贝 1MiB 缓冲 + 批量进度；SFTP 用 `File.WriteTo` 并发预读（最多 64 个在途请求） | FTP 多连接 4MiB/4 连接用例 + FTP/SFTP 下载、续传、主机密钥、目录树用例 |
 | BT/ED2K | BT 单种连接 80、半开 40、未验证缓冲 128MiB、拨号 50/s；ED2K 会话连接 50、peer 池 300、每秒连接 20 | BT/ED2K 现有用例（ED2K 真实网络测试按需） |
 
 实测参考（本机 aarch64，proot；非真实网络）：
@@ -22,7 +22,7 @@
 
 ## 下一批（按收益/风险排序）
 
-1. **FTP 多连接分片下载**：复用 `PlanSegments` / `claimSegment` / `stealSegment`；每个 worker 一条 FTP 控制连接，`REST` + `RetrFrom` 从段偏移读取；`REST` 不支持时回退单连接；进度/续传沿用 Segments 状态。收益：FTP 大文件可近似线性提速；风险：FTP 服务器并发/连接数限制、回退逻辑。
+1. ~~**FTP 多连接分片下载**~~（已完成 2026-12-27：独立控制连接 + REST 分段，段状态持久化，REST 不支持回退单连接；未做 work-stealing）。
 2. **HLS/DASH 拼接流水线**：下载完成的分片按序直接写入最终 `.part`，省掉「先写临时分片、再整文件顺序复制」的第二遍磁盘 I/O；同时降低临时目录占用。风险：乱序完成的内存/顺序控制。
 3. **HLS 直播直写**：直播分片流式解密后直接写到 `.part` 当前偏移（带节流 writer），去掉临时文件二次复制。
 4. **持久化 Rust 解密进程/批量解密**：若后续把 HLS 大分片阈值调低，可为每个任务维护一个常驻 Rust 解密进程，消除每段 spawn 开销；需要简单的帧协议与超时/退出管理。
@@ -30,6 +30,11 @@
 6. **fsync 可配置**：`finalizeFile` 对超大文件 `Sync()` 可能耗时数秒；可评估增加 `sync=false` 选项（默认保持安全），并文档说明断电风险。
 7. **BT 上传互惠**：当前 `NoUpload=true`（纯下载）可能被部分 peer 限速；可增加显式 `btUpload` 选项后再启用少量上传，避免默认改变用户上行流量。
 8. **真实网络基准**：增加可重复的 `bench/` 脚本（多协议、多镜像、限速/不限速），用真实 CDN 采样验证收益，避免只看回环。
+
+## 已完成补充（2026-12-27）
+
+- FTP 多连接分片下载（4 连接 4MiB 回归测试通过）。
+- CLI/MCP 运行时开关（`tts-kernel config` / MCP `config` 工具），详见 `CHANGELOG.md`。
 
 ## 约束
 

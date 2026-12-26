@@ -16,7 +16,9 @@
     - **HTTP**：主源与所有镜像并发探测（最多 8 个并发，不再逐个累加 RTT，20 个 Metalink 镜像/3 个 GitHub 加速候选启动更快）；`http.Client`/`Transport` 按安全/路由键跨任务复用（连接池与 TLS session 复用）；Transport `ReadBufferSize` 4KiB→256KiB；H1/H2 测速采样按文件大小降到 32/64/128KiB（减少小文件额外流量）；默认 `minSegmentSize` 1MiB→512KiB（中等文件也能用满 16 连接）。
     - **DASH**：分片改为流式写盘（不再整段读入内存，并发上限 8→16）；视频/音频双轨**并行下载**（连接按 3:1 拆分，不再串行两遍）；去掉中间分片文件的 fsync。
     - **FTP/SFTP**：共享拷贝循环 1MiB 缓冲 + 批量进度；SFTP 改用 `File.WriteTo` 并发预读（最多 64 个在途请求），高延迟链路吞吐更好。
+    - **FTP 多连接分片**：支持多连接并行下载 FTP/FTPS 大文件（每 worker 独立控制连接 + `REST` 偏移分段），段进度写入任务状态、中断后可续传；服务器不支持 `REST` 或 `Connections=1` 时回退单连接。新增 4 连接 4MiB 回归测试。
     - **BT / ED2K**：BT 单种连接 50→80、半开连接 25→40、未验证缓冲 64→128MiB、拨号速率 10→50/s；ED2K 会话连接 20→50、peer 池 100→300、每秒连接 10→20。
+  - **CLI / MCP 运行时开关（`tts-kernel config` / MCP `config` 工具）**：可查看/切换/持久化 `allowPrivateNetwork`、`allowHTML`、`maxConcurrent`、`globalRate`、`hostLimit`、`connections`、`minSegmentSize`、`httpMode`、`muxMode`、`proxy`、`autoProxy`、`resolver`、`jsRuntime`、`githubMirrorAuto`、`verifyResume`；支持 get/set/unset/toggle/reset，写入 `stateDir/settings.json`，并对新建任务生效（运行时限速/并发/hostLimit 立即生效）。MCP 额外提供 `settings`、`chunk_download_config` 别名。
   - **DASH 流式合并（Rust 优先）**：`muxMode=auto` 优先调用 `dsh-dl-rs mux`（`mp4` crate；只保存 sample 元数据，逐 sample 读写，峰值内存远低于整文件解析），失败回退纯 Go `mp4ff`/ffmpeg；插件通过 `TTS_RUST_TOOL` 把 Rust 工具路径传给内核。Rust 工具新增 `mux` 子命令（H.264 + AAC），Android/Linux 二进制已重建。
   - **网盘分享页不再静默下载 HTML**：`looksLikeSharePage` 命中（百度/夸克/123pan/阿里/蓝奏等）且没装 yt-dlp 时，不再把分享页当文件下；
     内核探测到 HTML 分享页/错误页时任务明确失败并提示「需要 yt-dlp 或解析脚本」（`allowHTML` 显式放行；`.html/.htm` 链接视为用户明确要网页）。

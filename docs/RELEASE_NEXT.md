@@ -42,7 +42,8 @@
 - BT 增强：自定义 tracker、tracker 订阅、`autoSeed`/`seedOnly`、`btstats`。
 - FTP 目录树 + FTPES；GitHub 镜像；DASH A/V muxer：Rust `dsh-dl-rs mux` 流式优先（只存 sample 元数据、逐 sample 读写），回退纯 Go `mp4ff`/ffmpeg。
 - HLS 分片内存/速度优化：分片流式落盘；AES-128 自适应（<4MiB Go 流式，≥4MiB Rust 流式，启用 aes_armv8 硬件加速）；并发上限 16。
-- 下载速度优化：HTTP 主源/镜像并发探测、client/Transport 跨任务复用、Transport 读缓冲 256KiB、默认分片 512KiB；DASH 分片流式 + 双轨并行；FTP/SFTP 1MiB 缓冲 + SFTP 并发预读；BT/ED2K 连接/peer 池调优。
+- 下载速度优化：HTTP 主源/镜像并发探测、client/Transport 跨任务复用、Transport 读缓冲 256KiB、默认分片 512KiB；DASH 分片流式 + 双轨并行；FTP 多连接分片（REST 不支持回退单连接）、FTP/SFTP 1MiB 缓冲 + SFTP 并发预读；BT/ED2K 连接/peer 池调优。
+- CLI/MCP 运行时开关：`tts-kernel config` / MCP `config` 工具（持久化 `stateDir/settings.json`），可切换 allowPrivateNetwork/allowHTML/并发/限速/默认连接数/分片/httpMode/muxMode/proxy/resolver/jsRuntime/verifyResume 等。
 - **MCP stdio 服务**：`tts-kernel mcp`（JSON-RPC 2.0；`initialize`/`tools/list`/`tools/call`）；
   工具 `download/status/wait/control/probe/resolve/bt/verify/extensions/protocols`，并兼容 `chunk_download*` 别名。
 - **NDJSON `version` op**：版本/协议 API 握手，供插件校验兼容性。
@@ -160,7 +161,7 @@ npm run pack:plugin
 - 已修正 `package.json` 的 `files`，确保 npm 包包含运行时必需文件且不含 `rust/target`：
   - 包含：`index.js`、`client.js`、`lib/*.js`、`locale/*.json`、`icon.svg`、`cordis.patch.yml`、`README*.md`、`CHANGELOG.md`、`LICENSE`、`docs/*.md`、`docs/*.yml`、`assets/*.svg`、`bin`、`rust/src`、`rust/Cargo.toml`、`rust/Cargo.lock`
   - 排除：`rust/target`（否则包会多 180MB+）、`.git`、`node_modules`、`*.tgz`
-- 当前本地 `npm pack --dry-run --json` 结果：31 files，包大小约 27.2MB，解包约 72.5MB（含 linux-arm64 + android-arm64 内核与 Rust 工具）。
+- 当前本地 `npm pack --dry-run --json` 结果：32 files，包大小约 27.3MB，解包约 72.8MB（含 linux-arm64 + android-arm64 内核与 Rust 工具）。
 - 不要用 `npm publish` 代替 GitHub Release：先发内核 GitHub Release（含 Android 资产与 `SHA256SUMS`），再发插件 npm/GitHub Release。
 - 发布命令（届时才执行）：`npm pack --dry-run` → `npm publish`（`prepublishOnly` 会自动跑 `npm test`）→ `npm view dsh-chunk-download version` / `npm i -g dsh-chunk-download` 验证。
 - 若 npm 用户名/组织与 GitHub 不同，仍需 `package.json` 的 repository/homepage 指向 `CXk253-chenxing/dsh-chunk-download`。
