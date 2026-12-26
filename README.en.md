@@ -55,8 +55,10 @@
     FTP/SFTP use a 1MiB buffer (SFTP uses `File.WriteTo` with concurrent reads). BT/ED2K peer and connection limits were raised.
   - **Runtime switches (CLI / MCP)**: `tts-kernel config` and the MCP `config` tool support get/set/unset/toggle/reset for
     `allowPrivateNetwork`, `allowHTML`, `maxConcurrent`, `globalRate`, `hostLimit`, `connections`, `minSegmentSize`,
-    `httpMode`, `muxMode`, `proxy`, `autoProxy`, `resolver`, `jsRuntime`, `githubMirrorAuto`, `verifyResume`; values persist
-    in `stateDir/settings.json` and apply to new tasks (rate/concurrency/hostLimit take effect immediately).
+    `httpMode`, `muxMode`, `proxy`, `autoProxy`, `resolver`, `jsRuntime`, `githubMirrorAuto`, `verifyResume`, `fsync`,
+    `autoExtract`, `autoClassify`, `autoSeed`, `btUpload`, `ftpsInsecure`, `autoMirror`, `githubMirror`, `category`; values
+    persist in `stateDir/settings.json` and apply to new tasks (rate/concurrency/hostLimit take effect immediately).
+    BT also accepts `btUpload` per task (allow upload while downloading; default pure download).
   - **BT management**: custom `trackers[]`, `trackerSubscriptions[]` (text/JSON/bencode, fetched and merged), `autoSeed`
     (seeds in the background after completion), `seedOnly`; `chunk_download_bt` / status show peer, piece and traffic stats
   - **FTP / FTPES directory trees and recursive downloads**: `recursive`, `maxDepth`, `maxFiles`, `includePattern` /
