@@ -23,7 +23,7 @@
 ## 功能
 
 - **多协议**：HTTP/HTTPS（HTTP/1.1 与 HTTP/2 自动测速择优）、FTP/FTPS、SFTP、Metalink(.meta4)、
-  HLS（VOD + 直播、AES-128 分片流式下载/自适应解密：小/中分片 Go 流式、大分片 Rust 流式、选码率）、DASH（SegmentTemplate/List/Base、`$Time$`、音视频双轨并行下载；Rust 流式 mux 优先，回退纯 Go/ffmpeg）、
+  HLS（VOD + 直播、AES-128 分片流式解密：Go 硬件 AES 优先，Rust `decrypt` 保留、选码率）、DASH（SegmentTemplate/List/Base、`$Time$`、音视频双轨并行下载；Rust 流式 mux 优先，回退纯 Go/ffmpeg）、
   BitTorrent（.torrent / magnet、选择文件、做种）、ED2K（server.met + KAD）
 - **分片并发 + 断点续传**：默认 16 连接（1~64 可调），断点续传，可选按段 SHA-256 校验（`verifyResume`）
 - **多源镜像**：`mirrors[]` 按实测延迟排序 + 故障切换；`autoMirror` 按前缀自动生成；Metalink 首源失效自动回退
@@ -45,7 +45,7 @@
   - **内核原生 MCP**：`tts-kernel mcp` 提供 MCP stdio 服务（工具 `download/status/wait/control/probe/resolve/bt/verify/extensions/protocols`）；插件仍走原 NDJSON `serve`，访问方式不变；
     JS 脚本默认用内核内置 **goja 沙箱**执行（不需要 Node.js），`jsRuntime: auto|goja|node` 可选；没有 Node.js 时首次使用会提示是否下载（`chunk_download_control {action:"install-node"}`）
   - **DASH 音视频合并（Rust 流式优先）**：`muxMode: auto|purego|ffmpeg|none`；`auto` 优先调用随包 `dsh-dl-rs mux`（只保存 sample 元数据、逐 sample 读写，峰值内存远低于整文件解析），找不到/不支持的编码再回退纯 Go、最后 ffmpeg；`purego` 只用纯 Go；默认不再依赖外部 `ffmpeg`
-  - **HLS 分片内存/速度优化**：HLS 分片边下载边写入磁盘，不再把单段最多 64MiB 整段读入内存；AES-128 分片按大小自适应：<4MiB 用 Go 流式解密（ARMv8 硬件 AES 更快，且避免每段 spawn 进程），≥4MiB 用随包 `dsh-dl-rs decrypt` 流式 CBC 解密（已开启 `aes_armv8` 硬件加速），工具缺失回退 Go。网络请求仍由 Go 安全客户端完成（SSRF/Range/请求头/代理），密钥/IV 通过环境变量传入，不出现在 argv；并发上限 16。
+  - **HLS 分片内存/速度优化**：HLS 分片边下载边写入磁盘，不再把单段最多 64MiB 整段读入内存；AES-128 分片统一优先 Go 流式解密（128KiB 缓冲，ARMv8 硬件 AES 实测约 560MB/s），实测 Rust `dsh-dl-rs decrypt`（`aes_armv8`）约 170MB/s，因此大分片也不再走 Rust（Rust 解密保留供显式/测试使用）。网络请求仍由 Go 安全客户端完成（SSRF/Range/请求头/代理），密钥/IV 通过环境变量传入，不出现在 argv；并发上限 16。
   - **下载速度优化**：HTTP 主源/镜像并发探测、client/Transport 跨任务复用、Transport 读缓冲 256KiB、H1/H2 小文件测速采样更省流量、默认分片 512KiB；DASH 分片流式写盘且视频/音频双轨并行；FTP 多连接分片下载（REST 不支持时回退单连接）、FTP/SFTP 1MiB 缓冲 + SFTP 并发预读；BT/ED2K 连接与 peer 池调优。
   - **运行时开关（CLI / MCP）**：`tts-kernel config` 与 MCP `config` 工具支持 get/set/unset/toggle/reset，覆盖 `allowPrivateNetwork`、`allowHTML`、`maxConcurrent`、`globalRate`、`hostLimit`、`connections`、`minSegmentSize`、`httpMode`、`muxMode`、`proxy`、`autoProxy`、`resolver`、`jsRuntime`、`githubMirrorAuto`、`verifyResume`、`fsync`、`autoExtract`、`autoClassify`、`autoSeed`、`btUpload`、`ftpsInsecure`、`autoMirror`、`githubMirror`、`category`；持久化到 `stateDir/settings.json`，新建任务自动采用（部分开关立即生效）。
   - **BT 管理增强**：`trackers[]` 自定义 tracker、`trackerSubscriptions[]` 订阅（文本/JSON/bencode 自动拉取合并）、`autoSeed` 下载完成后转后台做种、`seedOnly`；`chunk_download_bt` 与 `chunk_download_status` 可看 peer / 分片 / 流量统计

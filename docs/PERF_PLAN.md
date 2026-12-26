@@ -10,8 +10,9 @@
 | HTTP 分片读路径 | 64KiB→256KiB 读缓冲；不限速令牌桶无锁快路径；进度按 1MiB/100ms 批量落账；完成标记与最后进度同锁提交；work-stealing 缩小 End 时按 SegmentTotal 截断 | `go test ./...`；128MB 回环基准提升约 10–20%（本机噪声较大） |
 | HTTP 启动/连接 | 主源与镜像并发探测（最多 8 个）；`http.Client`/`Transport` 按安全键跨任务复用；Transport 读缓冲 256KiB；H1/H2 采样 32/64/128KiB；默认 `minSegmentSize` 512KiB | 并发探测回归测试、client 缓存键测试、全部现有用例 |
 | DASH | 分片流式写盘（并发上限 16）；视频/音频双轨并行（3:1 连接拆分）；去掉中间文件 fsync | DASH 用例 + 双轨并行屏障测试 |
-| HLS | 分片流式落盘；并发 8→16；AES-128 自适应：<4MiB Go 流式、≥4MiB Rust 流式（`aes_armv8` 硬件加速，缺失回退 Go） | HLS VOD/直播/AES/大分片/Rust 路径测试 |
-| FTP/SFTP | FTP 多连接分片下载（独立控制连接 + REST，段状态持久化/续传；不支持 REST 回退单连接）；共享拷贝 1MiB 缓冲 + 批量进度；SFTP 用 `File.WriteTo` 并发预读（最多 64 个在途请求） | FTP 多连接 4MiB/4 连接用例 + FTP/SFTP 下载、续传、主机密钥、目录树用例 |
+| HLS | 分片流式落盘；并发 8→16；AES-128 统一 Go 流式（ARMv8 硬件 AES 约 560MB/s；Rust `decrypt` 保留，实测约 170MB/s，不再用于大分片） | HLS VOD/直播/AES/大分片/Rust 路径测试 |
+| FTP/SFTP | FTP 多连接分片下载（独立控制连接 + REST，段状态持久化/续传；不支持 REST 回退单连接）；**2× 连接数的分片队列**（worker 下完一段继续领取下一段，慢连接不拖累整体）；共享拷贝 1MiB 缓冲 + 批量进度；SFTP 用 `File.WriteTo` 并发预读（最多 64 个在途请求） | FTP 多连接 4MiB/4 连接用例（8 段队列）+ FTP/SFTP 下载、续传、主机密钥、目录树用例 |
+| 校验 | `hashFileAlgo` 1MiB 读缓冲（大文件校验减少 read 系统调用）；Rust `checksum`/`verify` 工具 | 校验用例 + 256MiB 实测 832.6MB/s |
 | BT/ED2K | BT 单种连接 80、半开 40、未验证缓冲 128MiB、拨号 50/s，新增 `btUpload`（下载期间允许上传，默认 false）；ED2K 会话连接 50、peer 池 300、每秒连接 20 | BT/ED2K 现有用例（ED2K 真实网络测试按需） |
 | HLS 直播直写 | 直播分片直接流式写入 `.part` 当前偏移（Go 流式 AES，128KiB 缓冲），去掉临时分片文件与二次复制；重试时 Truncate 回滚 | `TestHLSLiveStream`、`TestHLSLiveAES128` |
 | 落盘开关 | 新增 `fsync` 配置开关（默认 true；false 省一次最终文件全量刷盘，断电风险用户承担） | Settings 测试、配置持久化 |
@@ -19,15 +20,18 @@
 实测参考（本机 aarch64，proot；非真实网络）：
 
 - HTTP 128MB 回环：4 连接约 600→630MB/s；单连接约 420→480MB/s（波动较大，主要收益是 syscall/锁减少）。
-- Rust `decrypt`：开启 `aes_armv8` 后 48MB 从约 **11MB/s → 120MB/s**；Go 流式 AES 约 **620MB/s**。
-- HLS 30×1MiB 段：Rust 每段 spawn 约 41MB/s，Go 约 89MB/s → 小/中分片改走 Go，≥4MiB 才走 Rust。
+- Rust `decrypt`：开启 `aes_armv8` 后 48MB 从约 **11MB/s → 120MB/s**；Go 流式 AES 约 **560–620MB/s**。
+- HLS 30×1MiB 段：Rust 每段 spawn 约 41MB/s，Go 约 89MB/s → 小/中分片改走 Go。
+- 2026-12-27 复测（32MiB 单分片）：Go 流式 **561.6MB/s**，Rust `decrypt` **169.8MB/s** → 所有大小统一走 Go，Rust 仅保留显式/测试路径。
+- 2026-12-27 复测：Go SHA-256（1MiB 缓冲，256MiB 文件，page cache）**832.6MB/s**；`io.Copy(file→file)` 拼接 1GiB **1006.2MB/s**（`copy_file_range`），说明 HLS/DASH 拼接不是当前瓶颈。
+- 2026-12-27 本地限速基准（`node bench/speedup.mjs 4`）：单连接 16.26s / 0.25MB/s，8 连接 2.20s / 1.82MB/s，**7.40×**。
 
 ## 下一批（按收益/风险排序）
 
 1. ~~**FTP 多连接分片下载**~~（已完成 2026-12-27：独立控制连接 + REST 分段，段状态持久化，REST 不支持回退单连接；未做 work-stealing）。
 2. **HLS/DASH 拼接流水线（已评估，暂缓）**：当前 `io.Copy(file→file)` 在 Linux 走 `copy_file_range`（内核态拷贝，无用户态内存复制）；要真正只写一次，需要先知道各分片长度/顺序（AES 填充长度只有解密后才知道），否则要牺牲并行度或增加 HEAD 探测。等真实网络/磁盘 profile 显示拼接是瓶颈再做。
 3. ~~**HLS 直播直写**~~（已完成 2026-12-27：直播分片直接流式写入 `.part`，重试回滚；AES 直播用例通过）。
-4. **持久化 Rust 解密进程/批量解密（暂缓）**：AES 自适应后 <4MiB 用 Go（约 620MB/s），只有 ≥4MiB 才 spawn Rust；大分片数量少，spawn 开销可忽略；若以后调低阈值再考虑常驻进程。
+4. ~~**持久化 Rust 解密进程/批量解密（已评估，不需要）**~~：复测 Go 流式 561MB/s 明显快于 Rust 170MB/s，HLS 已统一走 Go，Rust 解密只保留显式/测试用途，无需常驻进程。
 5. **校验流式化/并行化（暂缓）**：`sha256` 是顺序算法，无法像 CRC 那样分段合并；多分片乱序完成也使「边下边算」需要顺序协调。当前完成后一次顺序读取通常命中 page cache，等 profile 证明是瓶颈再做。
 6. ~~**fsync 可配置**~~（已完成：`fsync` 开关，默认 true）。
 7. ~~**BT 上传互惠**~~（已完成：`btUpload` 选项/开关，默认 false 纯下载）。

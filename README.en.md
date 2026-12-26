@@ -44,10 +44,10 @@
     `dsh-dl-rs mux` helper (keeps only sample metadata and copies one sample at a time — much lower peak memory than
     parsing whole files), falls back to pure Go, then ffmpeg, then keeps separate tracks; `purego` stays pure Go
   - **HLS segment memory/speed optimization**: HLS segments stream to disk instead of buffering up to 64MiB per segment;
-    AES-128 segments pick the decrypt path by size: <4MiB uses Go streaming (ARMv8 hardware AES is faster and avoids
-    spawning a process per segment), >=4MiB uses the bundled `dsh-dl-rs decrypt` helper (128KiB chunks, `aes_armv8`
-    enabled), with a Go fallback when the tool is unavailable. HTTP still goes through Go's safe client; key/IV are
-    passed via environment variables, never argv. Segment concurrency raised to 16.
+    AES-128 segments always prefer Go streaming decryption (128KiB buffer; ARMv8 hardware AES measured ~560MB/s);
+    the bundled `dsh-dl-rs decrypt` helper (`aes_armv8`, measured ~170MB/s) is kept for explicit/test use and no longer
+    used for large segments since Go is faster and equally memory-bounded. HTTP still goes through Go's safe client;
+    key/IV are passed via environment variables, never argv. Segment concurrency raised to 16.
   - **Download speed**: HTTP primary/mirror probes run concurrently, clients/transports are reused across tasks by
     security/routing key, transport read buffer is 256KiB, small-file H1/H2 sampling uses less traffic, and the default
     min segment size is 512KiB. DASH segments stream to disk and video/audio tracks download in parallel. FTP supports
