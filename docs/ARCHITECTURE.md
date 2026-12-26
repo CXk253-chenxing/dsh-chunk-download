@@ -168,8 +168,8 @@
    - `resolveOptions(config)`：配置校验；`allowedDirRoots` / `allowedLocalRoots` 若显式配置含空项、非数组或全失效 → **直接抛错拒绝启动**（fail-closed）。
    - 构造 `serveArgs`：`--max-concurrent`、`--host-limit`、`--global-rate`、`--resume`、`--mirror-prefix`、`--overseas-host`、`--extension`、`--allow-dir`（默认或配置的根）、`--allow-private`。
    - 注册进程退出兜底（`kernel.kill`）、`ctx.effect` 的 dispose（`disposed=true`、abort 内核下载、`kernel.stop()`）。
-   - 调用 `initKernel()`（不阻塞 apply 返回）。
-2. **`initKernel()` 异步阶段**
+   - **不在 apply 阶段启动内核**；首次工具调用或 UI 轮询（`refresh()`）时才懒启动 `initKernel()`，避免插件加载时 exec 36MB 内核拖慢其他插件。
+2. **`initKernel()` 惰性异步阶段**
    - `ensureKernelBinary({config:{kernel,kernelDownloadBase,kernelVersion,allowUnverifiedKernel}, stateDir, fetchImpl})`：
      1) 显式 `kernel` / `TTS_KERNEL` / `DSH_DL_KERNEL` → 2) 插件内置 `bin/<platformKey()>/tts-kernel` → 3) `~/.dsh/chunk-download/bin/<plat>/tts-kernel` 缓存 → 4) 下载 Release。
    - 版本规则：同主版本；0.x 同次版本且不低于期望；下载后必须能执行 `version` 并自报版本。
@@ -346,7 +346,7 @@
 4. **目录/路径**：插件 `allowedDirRoots` 与内核 `--allow-dir` 双重校验；空/失效白名单 fail-closed；realpath + 符号链接链检查；`remove` 只删自有文件/自有解压目录。
 5. **SSRF/HTML**：默认拒绝私网；回环源允许回环；`allowPrivateNetwork`/`allowHTML` 显式放行；重定向/子请求/镜像/分片/解析结果都过检查；HTML 需支持 Range 206 与 gzip 嗅探。
 6. **供应链**：内核下载先校验 SHA256SUMS 再执行；缺摘要 fail-closed；版本自报；缓存 `.sha256` 复核；插件自定义 base 也校验；Node 同理。
-7. **启动**：插件 apply 不允许同步 exec 内核；`initKernel` 异步、可中止、dispose 后不再 spawn；内核 `serve` 长操作不阻塞其它 op；父死子死。
+7. **启动**：插件 apply 不允许同步 exec 内核；apply 也不主动启动内核，首次工具调用/UI 轮询才惰性 `initKernel`；异步、可中止、dispose 后不再 spawn；内核 `serve` 长操作不阻塞其它 op；父死子死。
 8. **Android**：`platformKey()` 检测 Termux/DSH 容器/`TTS_PLATFORM`；显式 `platformKey('linux','arm64')` 必须仍是 linux；`bin/android-arm64` 与 linux 两套二进制都要重建；CGO 沙箱内存上限按 VmSize。
 9. **MCP 与 NDJSON 隔离**：MCP 只改内核，不改 `serve` 字段/回执；MCP 工具参数/结果不依赖插件；两者同跑用不同 `--state`。
 10. **测试**：`go test -count=1 ./...`、`npm run check && npm test`、`node scripts/security-attack.mjs`；改内核后重建 `bin/linux-arm64/tts-kernel` + `bin/android-arm64/tts-kernel`（以及 Android Rust 工具如适用）。

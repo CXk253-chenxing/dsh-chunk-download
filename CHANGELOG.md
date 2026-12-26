@@ -9,6 +9,7 @@
 跨度较大的一次更新（NDJSON 协议不变，插件仍走 NDJSON over stdio）：
 
 - **0.6.0 补强（2026-12-25，内核优先）**：
+  - **启动优化（2026-12-26）**：插件 apply **不再主动启动内核**，改为首次工具调用/UI 轮询时才惰性启动（apply 同步约 18ms；之前会在加载阶段异步 exec 36MB 内核两次：version + serve）。同时发现 keepalive 名单仍强制保活本插件，临时停用需在 `/root/.dsh/plugin-keepalive.json` 的 `paused` 中加入 `dsh-chunk-download`（已配置，待下一轮恢复）。
   - **DASH 流式合并（Rust 优先）**：`muxMode=auto` 优先调用 `dsh-dl-rs mux`（`mp4` crate；只保存 sample 元数据，逐 sample 读写，峰值内存远低于整文件解析），失败回退纯 Go `mp4ff`/ffmpeg；插件通过 `TTS_RUST_TOOL` 把 Rust 工具路径传给内核。Rust 工具新增 `mux` 子命令（H.264 + AAC），Android/Linux 二进制已重建。
   - **网盘分享页不再静默下载 HTML**：`looksLikeSharePage` 命中（百度/夸克/123pan/阿里/蓝奏等）且没装 yt-dlp 时，不再把分享页当文件下；
     内核探测到 HTML 分享页/错误页时任务明确失败并提示「需要 yt-dlp 或解析脚本」（`allowHTML` 显式放行；`.html/.htm` 链接视为用户明确要网页）。

@@ -1316,7 +1316,8 @@ export function apply(ctx, config = {}) {
     // 等待内核子进程退出（带 SIGKILL 兜底），避免旧 Web 进程因残留子进程而无法退出。
     return k?.stop?.()
   })
-  initKernel()
+  // 不在 apply 阶段主动启动内核：首次工具调用 / UI 轮询（refresh）时才懒启动，
+  // 避免插件加载时 exec 36MB 内核拖慢其他插件启动。
 
   // 有 systemPrompt 服务就注入一段"下载优先用本插件"的说明
   if (options.promptSection) {
