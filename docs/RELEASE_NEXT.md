@@ -47,6 +47,7 @@
 - **MCP stdio 服务**：`tts-kernel mcp`（JSON-RPC 2.0；`initialize`/`tools/list`/`tools/call`）；
   工具 `download/status/wait/control/probe/resolve/bt/verify/extensions/protocols`，并兼容 `chunk_download*` 别名。
 - **NDJSON `version` op**：版本/协议 API 握手，供插件校验兼容性。
+- **aria2 RPC 按需启停**：插件 `chunk_download_rpc {action: start|status|stop, listen?, secret?}`（内核 NDJSON `rpc-start`/`rpc-status`/`rpc-stop`）与内核 MCP `rpc` 工具（别名 `aria2`/`chunk_download_rpc`）可在运行中启动/停止 aria2 JSON-RPC 兼容端点（默认 `127.0.0.1:6800`，支持 `:0`）；非回环监听必须带 secret，回执不回显 secret；独立 `tts-kernel rpc` 子命令保留。
 
 ## 修复 / 安全
 - **SSRF 防护**：默认拒绝私网、回环、链路本地、云元数据、CGNAT；覆盖重定向目标、HLS/DASH 分片、Metalink 镜像；

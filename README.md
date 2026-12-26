@@ -35,7 +35,8 @@
 - **界面**：工具栏小窗口（只显示百分比 + 细进度条；槽位已有其他注册时不强行占用）、完成提示、会话标题栏进度胶囊、侧边栏入口、任务面板（暂停 / 继续 / 重试 / 取消 / 导出 / 清理已完成 / 全局限速）；
   多任务时显示**总进度**（聚合已下载 / 总大小 + 总速度 + 剩余时间），`chunk_download_status` 也输出总进度行
 - **工具（agent）**：`chunk_download` · `chunk_download_status` · `chunk_download_control` · `chunk_download_wait` ·
-  `chunk_download_probe`（Rust） · `chunk_download_verify`（Rust） · `chunk_download_resolve`（只解析不下载） · `chunk_download_bt`（BT tracker/peer/分片统计）
+  `chunk_download_probe`（Rust） · `chunk_download_verify`（Rust） · `chunk_download_resolve`（只解析不下载） · `chunk_download_bt`（BT tracker/peer/分片统计） ·
+  `chunk_download_rpc`（启动/查看/停止 aria2 JSON-RPC 兼容端点）
 - **0.6.0 新增**：
   - **解析器（resolver）**：`resolver: auto|ytdlp|js|command|none` + `resolverScript` / `resolverCommand` / `resolverPath`；支持视频页、播放列表（`playlist`）、网盘分享（`netdisk`）解析，解析结果仍交给内核下载（`chunk_download_resolve` 可只解析）；
   - **分享页/HTML 防误下**：已知网盘分享页没装 yt-dlp/解析脚本时，探测到 HTML 会明确失败并提示需要解析器，不再把网页当文件显示 completed（`allowHTML` 可显式放行；`.html/.htm` 链接除外）；
@@ -51,7 +52,7 @@
   - **FTP / FTPES 目录树 + 递归下载**：`recursive`、`maxDepth`、`maxFiles`、`includePattern` / `excludePattern`；`ftps://`、`ftpes://` 走显式 AUTH TLS + PROT P，自签证书可 `ftpsInsecure`
   - **GitHub 镜像**：`githubMirror` 前缀 / `githubMirrorAuto` 内置镜像候选，自动并入 `mirrors` 故障切换
   - **下载后处理**：`autoExtract`（zip / 7z / rar / tar*，防 Zip Slip 与符号链接）、`extractDir`、`extractDelete`、`category` / `autoClassify` 自动分类、`postScript` 下载后脚本（文件路径作 argv[1] + `TTS_*` 环境变量，不经 shell）、`webhooks` 完成回调
-- **内核侧**：`tts-kernel serve`（NDJSON over stdio，插件用）/ `tts-kernel mcp`（MCP stdio）/ `tts-kernel rpc`（aria2 JSON-RPC 兼容，独立进程）；协议文档见内核仓库 `docs/`
+- **内核侧**：`tts-kernel serve`（NDJSON over stdio，插件用）/ `tts-kernel mcp`（MCP stdio）/ `tts-kernel rpc`（aria2 JSON-RPC 兼容，独立进程）；插件也可用 `chunk_download_rpc` 让 serve 进程内按需启动 aria2 端点（默认 `127.0.0.1:6800`，非回环监听必须带 secret）；协议文档见内核仓库 `docs/`
 - **开发/架构文档**：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（插件 + 内核的构建方式、项目结构、启动契约、踩过的坑、分层拆解与最新进展）
 - **下一版发布准备**：[docs/RELEASE_NEXT.md](docs/RELEASE_NEXT.md)（Release 说明草稿/附件/验收清单；发布流程见 [docs/publishing.md](docs/publishing.md)）；当前未推送，分支合并留到发布时
 - **自动获取 Go 内核**：插件自带 `bin/<os>-<arch>/tts-kernel`（本项目含 linux-arm64 与 android-arm64）；其它平台或缺失时自动从
@@ -100,7 +101,7 @@
   版本校验按兼容规则（同主版本；0.x 需同次版本且不低于期望），并校验二进制自报版本；Release 的 `SHA256SUMS` 为**强制**校验（缺失/不匹配默认拒绝，`allowUnverifiedKernel: true` 才显式放行；自定义 `kernelDownloadBase` 也校验）；置空才跟 `latest`
 - **NDJSON 协议防呆**：`serve` 只传控制信息，字段白名单（`op/id/url/urls/rate/options`，options 也有白名单），拒绝内联二进制；本地 `.torrent`/`.meta4` 用文件路径传入；大块数据走文件/共享内存/fd
 - **内核侧协议安全（0.6.0）**：SFTP 主机密钥校验（配置 `sshHostKey` / `sshKnownHosts` 时严格校验；未配置时兼容旧行为）；ED2K/FTP/SFTP/HLS/DASH 派生名统一清洗；写入前拒绝符号链接（.part/final）；跨主机子请求不发送敏感头（Cookie/Authorization/X-SSH-Key 等）+ 重定向最多 10 跳；HLS/DASH 分片数/大小上限与并发上限（防 OOM）；ffmpeg 用临时文件 + 协议白名单 + `-nostdin`；状态文件 0600
-- **aria2 JSON-RPC 兼容层**：内核另有独立子命令 `tts-kernel rpc`（默认 `127.0.0.1:6800/jsonrpc`，兼容 AriaNg 等客户端）；**插件始终走 NDJSON over stdio，不启用 RPC**，两者互不干扰
+- **aria2 JSON-RPC 兼容层**：内核另有独立子命令 `tts-kernel rpc`（默认 `127.0.0.1:6800/jsonrpc`，兼容 AriaNg 等客户端）；插件默认不启用 RPC，需要时用 `chunk_download_rpc {action:"start", listen?, secret?}` 在 serve 进程内按需启停（非回环监听必须带 secret，回执不回显 secret），两者共用同一引擎与任务
 - 已知取舍：`probe` 的 `file://` 返回 `ok=false`；`headers` 允许自定义 Cookie/UA 等常规头（SSRF 风险由调用方约束）
 
 ## 参考与致谢

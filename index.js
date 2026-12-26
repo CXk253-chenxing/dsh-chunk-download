@@ -16,6 +16,7 @@
  *   chunk_download_verify   多算法校验（Rust 工具）
  *   chunk_download_resolve  只解析链接（yt-dlp / JS 脚本 / 自定义命令 / FTP 目录树 / 网页递归）
  *   chunk_download_bt       BT 任务的 tracker / peer / 分片统计
+ *   chunk_download_rpc      启动/查看/停止 aria2 JSON-RPC 兼容端点
  *
  * 注册的 HTTP 路由（供 client.js 轮询）：
  *   GET  /chunk-download/tasks     任务列表 + 汇总
@@ -51,6 +52,7 @@ const PROMPT_TEXT = [
   '- GitHub 加速：`githubMirror?`（镜像前缀）、`githubMirrorAuto?`；DASH 音视频合并默认 Rust 流式 muxer 优先（`muxMode?: auto|purego|ffmpeg|none`），回退纯 Go/ffmpeg，无外部 ffmpeg 依赖',
   '- 跟进：`chunk_download_status {id?}`；`chunk_download_wait {id, timeoutMs?}`；`chunk_download_probe {url}`（协议探测，Rust 工具）；`chunk_download_verify {path, checksum?}`（多算法校验，Rust 工具）',
   '- 干预：`chunk_download_control {id?, action: pause|resume|cancel|retry|remove|export|clear|pauseAll|resumeAll|limit, rate?, deleteFile?}`',
+  '- aria2 协议：`chunk_download_rpc {action: start|status|stop, listen?, secret?}` 可按需启动 aria2 JSON-RPC 兼容端点（默认 127.0.0.1:6800，非回环监听必须提供 secret），供 AriaNg 等客户端连接；与下载共用同一个内核与任务',
   '- 桌面侧边栏 / 会话标题栏 / 输入框工具栏会实时显示进度；完成后可 `export: true` 或 `control {action:"export"}` 送进手机 Download/DeepSeekHarness',
 ].join('\n')
 
@@ -1972,6 +1974,43 @@ export function apply(ctx, config = {}) {
         return { ok: r.code === 0, tool: 'rust', result: parsed, text: `${algo} ${target}\n${parsed.value || ''}` }
       }
       return { ok: false, tool: 'rust', text: (r.stderr || r.stdout || '计算摘要失败').slice(0, 1000) }
+    },
+  })
+
+
+  ctx.tools.register({
+    name: 'chunk_download_rpc',
+    description: '启动/查看/停止 aria2 JSON-RPC 兼容端点（AriaNg/aria2 脚本等客户端可连接）。start 默认监听 127.0.0.1:6800，可传 listen/secret；非回环监听必须提供 secret；status 查看运行中的端点；stop 停止（不传 listen 或 all 停止全部）。端点与插件下载共用同一个内核与任务。',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['start', 'status', 'stop'], description: '动作（默认 status）' },
+        listen: { type: 'string', description: '监听地址（默认 127.0.0.1:6800；支持 127.0.0.1:0 让系统选端口）' },
+        secret: { type: 'string', description: 'aria2 --rpc-secret 风格令牌（非回环监听必须提供；不会回显）' },
+      },
+      additionalProperties: false,
+    },
+    output: OUTPUT,
+    async execute(args = {}) {
+      const action = ['start', 'status', 'stop'].includes(String(args.action)) ? String(args.action) : 'status'
+      const k = await getKernel()
+      const req = { op: 'rpc-' + action }
+      if (typeof args.listen === 'string' && args.listen.trim()) req.listen = args.listen.trim()
+      if (typeof args.secret === 'string' && args.secret.trim()) req.secret = args.secret.trim()
+      const res = await k.request(req, 15000)
+      if (res.ev === 'error') throw new Error(res.message || `rpc ${action} 失败`)
+      if (res.ev !== 'rpc') throw new Error(`rpc ${action} 未返回预期结果: ${res.ev || 'unknown'}`)
+      const servers = Array.isArray(res.servers) ? res.servers : []
+      const lines = []
+      if (action === 'start' && res.server) {
+        lines.push(`aria2 JSON-RPC 已启动：${res.server.url}${res.server.secretSet ? '（已启用 token 鉴权）' : '（未设置 secret，仅建议回环使用）'}`)
+      } else if (action === 'stop') {
+        lines.push(servers.length ? `已停止；仍在运行 ${servers.length} 个端点：` : '已停止全部 aria2 JSON-RPC 端点')
+      } else {
+        lines.push(servers.length ? `运行中的 aria2 JSON-RPC 端点（${servers.length}）：` : '没有运行中的 aria2 JSON-RPC 端点')
+      }
+      for (const s of servers) lines.push(`  - ${s.url}${s.secretSet ? '（secret 已设置）' : '（无 secret）'}`)
+      return { ok: true, action, servers, text: lines.join('\n') }
     },
   })
 

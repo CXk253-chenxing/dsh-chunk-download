@@ -207,7 +207,7 @@ fn stream_track(
                     let mut base_time: u64 = traf
                         .tfdt
                         .as_ref()
-                        .map(|t| t.base_media_decode_time as u64)
+                        .map(|t| t.base_media_decode_time)
                         .unwrap_or(current_time);
                     for i in 0..count {
                         let size = trun

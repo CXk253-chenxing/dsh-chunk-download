@@ -181,7 +181,7 @@
    - 每个请求带 `rid`；内核回执回显 `rid`；插件按 `rid` 精确匹配，超时槽保留宽限；旧内核拒绝 `rid` 时回退 FIFO 并重发。
    - 一次请求只认一条回执；长操作（`add`/`resolve`）在途时，后续请求超时顺延（`LONG_OPS` + `STALE_REAP_MS`）。
 4. **工具 / Web**
-   - `ctx.tools.register`：`chunk_download`、`chunk_download_status`、`chunk_download_control`、`chunk_download_wait`、`chunk_download_probe`、`chunk_download_verify`、`chunk_download_resolve`、`chunk_download_bt`。
+   - `ctx.tools.register`：`chunk_download`、`chunk_download_status`、`chunk_download_control`、`chunk_download_wait`、`chunk_download_probe`、`chunk_download_verify`、`chunk_download_resolve`、`chunk_download_bt`、`chunk_download_rpc`。
    - `webServer` 可选：`/chunk-download/tasks`、`/chunk-download/control`、`/chunk-download/ui-log`；同源/回环校验 + 可选 `webToken`。
    - `systemPrompt` 可选：注入“下载优先用插件”提示。
 5. **状态与退出**
@@ -266,7 +266,7 @@
 │   │   ├── extensions.go                  # 扩展/功能注册、scheme resolver、hooks
 │   │   ├── postprocess.go                  # 解压/分类/脚本/webhook
 │   │   ├── checksum.go/security_test.go/interplay_test.go/features_test.go
-│   └── aria2/               # aria2 JSON-RPC 兼容层（独立进程/独立端口）
+│   └── aria2/               # aria2 JSON-RPC 兼容层（独立进程或由 MCP/NDJSON 按需启动）
 ├── docs/                     # ndjson-protocol.md / mcp.md / aria2-rpc.md
 ├── scripts/build-android.sh
 └── README.md / README.en.md
@@ -302,7 +302,7 @@
 #### 4.3.3 其它入口
 
 - `fetch <url>`：一次性下载（`--dir`/`--name`/`--whitelist --allow-dir`/`--allow-private`/`--allow-html`...）。
-- `rpc`：aria2 JSON-RPC 兼容层（独立 `127.0.0.1:6800/jsonrpc`；只允许回环 Origin、非回环 Host 需 secret、JSONP 校验）；插件不启用。
+- `rpc`：aria2 JSON-RPC 兼容层（独立 `127.0.0.1:6800/jsonrpc`；只允许回环 Origin、非回环 Host 需 secret、JSONP 校验）；插件默认不启用，但可通过 `chunk_download_rpc`（NDJSON `rpc-start`/`rpc-stop`）在 serve 进程内按需启停；MCP 提供 `rpc` 工具。
 - `detect`：协议/大小/Range/ETag/文件名探测；`resolve`：只解析；`extensions/protocols/version`。
 
 ### 4.4 踩过的坑（内核侧）

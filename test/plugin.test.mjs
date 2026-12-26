@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import http from 'node:http'
+import net from 'node:net'
 import zlib from 'node:zlib'
 import { createHash } from 'node:crypto'
 
@@ -112,7 +113,7 @@ function createFakeContext() {
   return { ctx, tools, promptSections, routes, dispose: async () => { for (const fn of disposers.reverse()) await fn() } }
 }
 
-test('插件注册：八个工具 + 合法 schema + 系统提示词', async () => {
+test('插件注册：九个工具 + 合法 schema + 系统提示词', async () => {
   assert.equal(pluginName, 'chunk-download')
   assert.deepEqual(inject, ['tools'])
 
@@ -125,6 +126,7 @@ test('插件注册：八个工具 + 合法 schema + 系统提示词', async () =
       'chunk_download_control',
       'chunk_download_probe',
       'chunk_download_resolve',
+      'chunk_download_rpc',
       'chunk_download_status',
       'chunk_download_verify',
       'chunk_download_wait',
@@ -1149,5 +1151,58 @@ test('安全：allowedDirRoots 显式配置含空项/非数组时拒绝启动（
   } finally {
     await dispose()
     await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+
+const freePort = () => new Promise((resolve, reject) => {
+  const srv = net.createServer()
+  srv.once('error', reject)
+  srv.listen(0, '127.0.0.1', () => {
+    const { port } = srv.address()
+    srv.close(() => resolve(port))
+  })
+})
+
+test('chunk_download_rpc：启动/查询/停止 aria2 JSON-RPC 端点', async () => {
+  const root = await makeTempDir()
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), connections: 2, notifyOnComplete: false })
+  const rpc = tools.get('chunk_download_rpc')
+  const port = await freePort()
+  try {
+    await assert.rejects(() => rpc.execute({ action: 'start', listen: '0.0.0.0:0' }), /secret/)
+    const started = await rpc.execute({ action: 'start', listen: `127.0.0.1:${port}`, secret: 's3cret' })
+    assert.equal(started.ok, true)
+    assert.equal(started.servers.length, 1)
+    assert.equal(started.servers[0].url, `http://127.0.0.1:${port}/jsonrpc`)
+    assert.match(started.text, /aria2 JSON-RPC 已启动/)
+    assert.doesNotMatch(started.text, /s3cret/)
+
+    const call = (params) => new Promise((resolve, reject) => {
+      const body = JSON.stringify({ jsonrpc: '2.0', id: '1', method: 'aria2.getVersion', params })
+      const req = http.request(started.servers[0].url, { method: 'POST', headers: { 'content-type': 'application/json' } }, (res) => {
+        let raw = ''
+        res.on('data', (d) => { raw += d })
+        res.on('end', () => {
+          try { resolve(JSON.parse(raw)) } catch (error) { reject(error) }
+        })
+      })
+      req.on('error', reject)
+      req.end(body)
+    })
+    const ok = await call(['token:s3cret'])
+    assert.equal(ok.error, undefined)
+    assert.ok(ok.result.version)
+    const denied = await call([])
+    assert.ok(denied.error)
+
+    const status = await rpc.execute({ action: 'status' })
+    assert.equal(status.servers.length, 1)
+    const stopped = await rpc.execute({ action: 'stop', listen: `127.0.0.1:${port}` })
+    assert.equal(stopped.servers.length, 0)
+    await assert.rejects(() => call(['token:s3cret']))
+  } finally {
+    await dispose()
   }
 })

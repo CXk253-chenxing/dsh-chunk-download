@@ -36,7 +36,7 @@
   **aggregate progress** (total downloaded / total size + total speed + ETA); `chunk_download_status` prints an overall line too
 - **Agent tools**: `chunk_download`, `chunk_download_status`, `chunk_download_control`, `chunk_download_wait`,
   `chunk_download_probe` (Rust), `chunk_download_verify` (Rust), `chunk_download_resolve` (resolve only, no download),
-  `chunk_download_bt` (BT tracker / peer / piece stats)
+  `chunk_download_bt` (BT tracker / peer / piece stats), `chunk_download_rpc` (start / inspect / stop an aria2 JSON-RPC endpoint)
 - **New in 0.6.0**:
   - **Resolver**: `resolver: auto|ytdlp|js|command|none` plus `resolverScript` / `resolverCommand` / `resolverPath`;
     parses video pages, playlists (`playlist`) and netdisk shares (`netdisk`); resolved URLs are still downloaded by the kernel
@@ -75,8 +75,12 @@
   set `allowPrivateNetwork: true` / `--allow-private` for LAN/NAS sources.
 - **Android support (new)**: `platformKey()`/`kernelAssetName()` detect Android (Termux, DSH Android container, `TTS_PLATFORM`),
   bundle `bin/android-arm64/tts-kernel` and `bin/android-arm64/dsh-dl-rs`, and map Release assets `tts-kernel-android-*`.
-- **Kernel MCP (new)**: the kernel exposes `tts-kernel mcp` (MCP stdio server with `download/status/wait/control/probe/resolve/bt/verify/extensions/protocols`);
+- **Kernel MCP (new)**: the kernel exposes `tts-kernel mcp` (MCP stdio server with `download/status/wait/control/probe/resolve/bt/verify/extensions/protocols/config/rpc`);
   the plugin keeps its NDJSON `serve` access unchanged.
+- **aria2 JSON-RPC on demand (new)**: `chunk_download_rpc {action: start|status|stop, listen?, secret?}` starts the
+  aria2-compatible endpoint inside the plugin's `serve` process (default `127.0.0.1:6800`; non-loopback listeners require a
+  `secret`, which is never echoed). The standalone `tts-kernel rpc` subcommand remains available; the plugin does not start
+  RPC implicitly.
 - **Hardened startup / supply chain (new)**: `SHA256SUMS` verification for downloaded kernels is mandatory (fail-closed;
   `allowUnverifiedKernel` opts out; custom download bases are verified too); downloaded kernels must report their own version;
   Node installation verifies `SHASUMS256.txt` (`allowUnverifiedNode` opts out); version handshake warns on incompatible kernels.
