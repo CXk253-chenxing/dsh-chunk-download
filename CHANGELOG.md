@@ -11,7 +11,12 @@
 - **0.6.0 补强（2026-12-25，内核优先）**：
   - **启动优化（2026-12-26）**：插件 apply **不再主动启动内核**；**UI 轮询（`/chunk-download/tasks`）也绝不拉起内核**，未启动时读取 `stateDir/plugin/tasks-cache.json` 的落盘快照。只有首次工具调用或显式控制操作才启动内核（之前 apply 后 4 秒内 UI 轮询就会请求 /tasks → `refresh()` → `initKernel()`，仍会 exec 36MB 内核两次：version + serve，等于没有惰性化）。应用启动本身保持 10ms 级。同时发现 keepalive 名单仍强制保活本插件，临时停用需在 `/root/.dsh/plugin-keepalive.json` 的 `paused` 中加入 `dsh-chunk-download`（已配置）。
   - **HTTP 分片读路径优化**：`readSegment` / `downloadSingle` 的读缓冲从 64KiB 提到 256KiB（每个连接常驻 256KiB，默认 16 连接约 4MiB），每次读块的 `read`/`WriteAt` 系统调用降到 1/4；不限速时令牌桶走无锁快路径（`Limiter.rateAtomic`），不再每块抢两次互斥锁；进度按 1MiB 或 100ms 批量落账，完成标记与最后一批进度同锁提交（work-stealing 缩小 End 时按新的 SegmentTotal 截断），避免高带宽/弱设备/proot 下的锁竞争与 syscall 开销。
-  - **HLS 分片内存优化（Rust 流式解密）**：HLS 分片改为边下载边写入磁盘，不再把单段最多 64MiB 整段读入内存再解密；AES-128 分片优先交给 `dsh-dl-rs decrypt`（`aes` crate，128KiB 分块 + 只保留一个尾块做 PKCS#7 去填充），工具缺失时回退 Go 流式解密。网络请求仍走 Go 安全客户端（SSRF/Range/请求头/代理），密钥/IV 通过环境变量传递、不出现在 argv。覆盖 VOD 与直播；新增 600KB 跨块加密分片回归测试。
+  - **HLS 分片内存/速度优化（自适应解密）**：HLS 分片边下载边写入磁盘，不再把单段最多 64MiB 整段读入内存。AES-128 分片按大小自适应：**< 4MiB 用 Go 流式解密**（ARMv8 硬件 AES 实测约 620MB/s，且避免每段 spawn 进程的固定开销），**≥ 4MiB 用 Rust `dsh-dl-rs decrypt` 流式解密**（128KiB 分块 + 只保留一个尾块做 PKCS#7 去填充；已开启 `aes_armv8` 硬件加速，实测约 120MB/s），工具缺失回退 Go。网络请求仍走 Go 安全客户端（SSRF/Range/请求头/代理），密钥/IV 通过环境变量传递、不出现在 argv。HLS 并发上限 8→16；覆盖 VOD 与直播；新增跨块加密分片与 Rust 解密路径回归测试。
+  - **下载速度优化（2026-12-26，第二轮）**：
+    - **HTTP**：主源与所有镜像并发探测（最多 8 个并发，不再逐个累加 RTT，20 个 Metalink 镜像/3 个 GitHub 加速候选启动更快）；`http.Client`/`Transport` 按安全/路由键跨任务复用（连接池与 TLS session 复用）；Transport `ReadBufferSize` 4KiB→256KiB；H1/H2 测速采样按文件大小降到 32/64/128KiB（减少小文件额外流量）；默认 `minSegmentSize` 1MiB→512KiB（中等文件也能用满 16 连接）。
+    - **DASH**：分片改为流式写盘（不再整段读入内存，并发上限 8→16）；视频/音频双轨**并行下载**（连接按 3:1 拆分，不再串行两遍）；去掉中间分片文件的 fsync。
+    - **FTP/SFTP**：共享拷贝循环 1MiB 缓冲 + 批量进度；SFTP 改用 `File.WriteTo` 并发预读（最多 64 个在途请求），高延迟链路吞吐更好。
+    - **BT / ED2K**：BT 单种连接 50→80、半开连接 25→40、未验证缓冲 64→128MiB、拨号速率 10→50/s；ED2K 会话连接 20→50、peer 池 100→300、每秒连接 10→20。
   - **DASH 流式合并（Rust 优先）**：`muxMode=auto` 优先调用 `dsh-dl-rs mux`（`mp4` crate；只保存 sample 元数据，逐 sample 读写，峰值内存远低于整文件解析），失败回退纯 Go `mp4ff`/ffmpeg；插件通过 `TTS_RUST_TOOL` 把 Rust 工具路径传给内核。Rust 工具新增 `mux` 子命令（H.264 + AAC），Android/Linux 二进制已重建。
   - **网盘分享页不再静默下载 HTML**：`looksLikeSharePage` 命中（百度/夸克/123pan/阿里/蓝奏等）且没装 yt-dlp 时，不再把分享页当文件下；
     内核探测到 HTML 分享页/错误页时任务明确失败并提示「需要 yt-dlp 或解析脚本」（`allowHTML` 显式放行；`.html/.htm` 链接视为用户明确要网页）。

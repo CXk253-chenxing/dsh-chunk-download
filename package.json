@@ -26,6 +26,7 @@
     "assets/*.svg",
     "bin",
     "rust/src",
+    "rust/.cargo/config.toml",
     "rust/Cargo.toml",
     "rust/Cargo.lock",
     "cordis.patch.yml",

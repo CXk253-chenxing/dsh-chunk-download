@@ -129,7 +129,7 @@
 - 测试：`npm test`（`node --test test/plugin.test.mjs test/kernel.test.mjs test/client.test.mjs test/render.test.mjs`）
 - 打包：`npm run pack:plugin` → `dsh-chunk-download-0.6.0.tgz`（排除 `.git`、`rust/target`、`node_modules`、`*.tgz`；包含 `bin`、`rust` 源码）
 - npm 发布准备（可选，暂未发布）：`package.json` 的 `files` 已整理为 `index.js/client.js/lib/locale/icon.svg/cordis.patch.yml/README*/CHANGELOG.md/LICENSE/docs/assets/bin/rust/src/Cargo.toml/Cargo.lock`，
-  不含 `rust/target`；`npm pack --dry-run` 当前 30 files、约 28.1MB tarball / 74.1MB 解包；凭证在本机 `/root/.npmrc`（不回显，发布时 `npm whoami` 验证）。
+  不含 `rust/target`；`npm pack --dry-run` 当前 31 files、约 27.2MB tarball / 72.5MB 解包；凭证在本机 `/root/.npmrc`（不回显，发布时 `npm whoami` 验证）。
 - Rust 工具：
   ```bash
   cd rust && cargo build --release                     # Linux host 原生
@@ -312,7 +312,8 @@
 - **HTML 误判**：只按 Content-Type 会把 `escape.txt`（测试服务器把 .txt 标成 text/html）误杀；只按前缀又会漏掉 206 1 字节的分享页 → 结合 Content-Type + 前缀嗅探，Range 206 再发一次无 Range 请求；gzip 前缀先解压再嗅探。
 - **DASH mux 内存峰值**：Go `mp4ff.DecodeFile` 会把两条输入轨整文件读入内存；`muxMode=auto` 先调用随包 Rust `dsh-dl-rs mux`（只存 sample 元数据、逐 sample 读写），失败再回退纯 Go/ffmpeg。Rust 工具由插件通过 `TTS_RUST_TOOL` 注入内核子进程环境；找不到时保持 Go 回退。
 - **HTTP 分片读路径开销**：旧实现每 64KiB 做一次 throttle（两个互斥锁）、一次 ts.mu 进度更新和一次 WriteAt；高带宽/弱设备/proot 下开销明显。现在 256KiB 读缓冲、不限速时 Limiter 无锁快路径、进度按 1MiB/100ms 批量落账；完成标记与最后一批进度同锁提交，避免 ticker 存下「Complete=true 但 Done 偏小」；work-stealing 缩小 End 时进度按 SegmentTotal 截断。每连接多占 256KiB 缓冲。
-- **HLS 分片内存峰值**：旧实现 `hlsSegmentBytes` 把每个分片整段读入内存（上限 64MiB）再整段 AES 解密，最多 8 并发时峰值可能数百 MiB。现在 `hlsSegmentToFile` 流式写盘；AES-128 由 `dsh-dl-rs decrypt` 逐块解密（stdin 密文，密钥/IV 走环境变量），Rust 缺失时回退 Go 的 `streamHLSAES128`；Go 网络客户端仍负责 SSRF 校验、Range、请求头与代理。
+- **下载速度优化（2026-12-26 第二轮）**：HTTP 主源/镜像并发探测（8 并发）、client/Transport 跨任务缓存（键含 HTTP 模式/allowPrivate/allowLoopback/proxy/autoProxy/overseasHosts）、Transport 读缓冲 256KiB、H1/H2 采样按大小降到 32–128KiB、默认分片 512KiB；DASH 分片流式写盘 + 双轨并行（3:1 连接拆分）+ 并发 16；HLS 并发 16 + AES 自适应（<4MiB Go 流式，≥4MiB Rust 流式，Rust 需 `aes_armv8` 硬件加速，项目 `rust/.cargo/config.toml` 已配置）；FTP/SFTP 1MiB 缓冲，SFTP `File.WriteTo` 并发预读；BT 单种连接 80/半开 40/未验证 128MiB/拨号 50/s；ED2K 会话连接 50/peer 池 300/每秒连接 20。注意每连接多占 256KiB 读缓冲 + 256KiB Transport 读缓冲。
+- **HLS 分片内存峰值**：旧实现 `hlsSegmentBytes` 把每个分片整段读入内存（上限 64MiB）再整段 AES 解密，最多 8 并发时峰值可能数百 MiB。现在 `hlsSegmentToFile` 流式写盘；AES-128 按大小自适应：<4MiB 用 Go 的 `streamHLSAES128`（ARMv8 硬件 AES 约 620MB/s），≥4MiB 用 `dsh-dl-rs decrypt`（stdin 密文，密钥/IV 走环境变量；启用 `aes_armv8` 后约 120MB/s），Rust 缺失回退 Go；Go 网络客户端仍负责 SSRF 校验、Range、请求头与代理。
 - **Range + gzip**：分段无法直接解压；probe 发现 gzip 强制 `SupportsRange=false` 走单流，`downloadSingle` 解压，`Total` 以解压后为准。
 - **goja 默认与退出**：goja 没有 `setTimeout`，测试脚本不能用；`process.exit(0)` 要视为成功；默认 `jsRuntime` 只能用 goja，脚本 require 时抛 `NEED_NODE`（不得静默回退 node）；`auto` 才回退。
 - **goja 内存炸弹**：goja 本身无内存上限 → `__js-sandbox` 独立子进程 + `RLIMIT_AS`；Linux 4GiB 够用，**Android CGO 二进制启动即占约 12GB 虚拟地址**，固定 4GiB 会在运行时分配阶段 `cannot allocate memory` → Android 按 `/proc/self/status` 的 `VmSize + 1GiB` 设置。

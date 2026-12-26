@@ -92,7 +92,7 @@ function resolveOptions(config = {}) {
     stateDir: str('stateDir', path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'chunk-download')),
     dir: str('dir', path.join(os.homedir(), 'Downloads')),
     connections: Math.max(1, Math.trunc(num('connections', 16))),
-    minSegmentSize: Math.max(1, Math.trunc(num('minSegmentSize', 1048576))),
+    minSegmentSize: Math.max(1, Math.trunc(num('minSegmentSize', 524288))),
     // 兼容旧配置名：maxConcurrentTasks / speedLimit / autoResume
     maxConcurrentTasks: Math.max(0, Math.trunc(num('maxConcurrentTasks', num('maxConcurrent', 2)))),
     speedLimit: Math.max(0, Math.trunc(num('speedLimit', num('globalRate', 0)))),
@@ -1515,7 +1515,7 @@ export function apply(ctx, config = {}) {
     filename: { type: 'string', description: '文件名（可省略：默认由内核探测/URL 推断）' },
     headers: { type: 'object', additionalProperties: true, description: '额外请求头对象，如 {"referer":"https://...","cookie":"..."}（部分网盘直链必须带，否则 403）' },
     connections: { type: 'integer', description: '并发连接数 1~64，默认 16；CDN 限 IP 连接数时调低' },
-    minSegmentSize: { type: 'integer', description: '最小分片大小（字节，默认 1MiB）' },
+    minSegmentSize: { type: 'integer', description: '最小分片大小（字节，默认 512KiB；小文件会切成更多段以用满连接数）' },
     speedLimit: { type: 'integer', description: '本任务限速（字节/秒），0/省略为不限速' },
     sha256: { type: 'string', description: '下载完成后校验 SHA-256（不匹配则任务标记失败）' },
     checksum: { type: 'string', description: '更通用的校验：裸 hex / algo:hex / SRI（md5/sha1/sha256/sha512）' },

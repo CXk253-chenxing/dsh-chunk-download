@@ -22,7 +22,7 @@
 ## Features
 
 - **Protocols**: HTTP/HTTPS (auto-picks HTTP/1.1 or HTTP/2 by small-sample speed test), FTP/FTPS, SFTP,
-  Metalink (.meta4), HLS (VOD + live, AES-128 streamed download/decrypt with Rust first and Go fallback, quality cap), DASH (SegmentTemplate/List/Base, `$Time$`,
+  Metalink (.meta4), HLS (VOD + live, AES-128 streamed download with adaptive decrypt: Go for small/medium segments, Rust for large ones, quality cap), DASH (SegmentTemplate/List/Base, `$Time$`,
   audio+video merged by the streaming Rust muxer first, then pure-Go, then ffmpeg fallback), BitTorrent (.torrent/magnet, file selection, seeding), ED2K (server.met + KAD)
 - **Parallel ranges + resume**: 16 connections by default (1–64), resume across restarts, optional per-segment SHA-256 check
 - **Mirrors**: `mirrors[]` sorted by measured latency with failover; `autoMirror` from configured prefixes; Metalink fallback
@@ -43,10 +43,15 @@
   - **DASH A/V mux (Rust streaming first)**: `muxMode: auto|purego|ffmpeg|none`; `auto` prefers the bundled
     `dsh-dl-rs mux` helper (keeps only sample metadata and copies one sample at a time — much lower peak memory than
     parsing whole files), falls back to pure Go, then ffmpeg, then keeps separate tracks; `purego` stays pure Go
-  - **HLS segment memory optimization (Rust streaming decrypt)**: HLS segments stream to disk instead of buffering up to
-    64MiB per segment in memory; AES-128 segments are decrypted by the bundled `dsh-dl-rs decrypt` helper in 128KiB
-    chunks (one buffer + one trailing block), with a streaming Go fallback when the Rust tool is unavailable. HTTP still
-    goes through Go's safe client (SSRF/Range/headers/proxy); key/IV are passed via environment variables, never argv.
+  - **HLS segment memory/speed optimization**: HLS segments stream to disk instead of buffering up to 64MiB per segment;
+    AES-128 segments pick the decrypt path by size: <4MiB uses Go streaming (ARMv8 hardware AES is faster and avoids
+    spawning a process per segment), >=4MiB uses the bundled `dsh-dl-rs decrypt` helper (128KiB chunks, `aes_armv8`
+    enabled), with a Go fallback when the tool is unavailable. HTTP still goes through Go's safe client; key/IV are
+    passed via environment variables, never argv. Segment concurrency raised to 16.
+  - **Download speed**: HTTP primary/mirror probes run concurrently, clients/transports are reused across tasks by
+    security/routing key, transport read buffer is 256KiB, small-file H1/H2 sampling uses less traffic, and the default
+    min segment size is 512KiB. DASH segments stream to disk and video/audio tracks download in parallel. FTP/SFTP use
+    a 1MiB buffer (SFTP uses `File.WriteTo` with concurrent reads). BT/ED2K peer and connection limits were raised.
   - **BT management**: custom `trackers[]`, `trackerSubscriptions[]` (text/JSON/bencode, fetched and merged), `autoSeed`
     (seeds in the background after completion), `seedOnly`; `chunk_download_bt` / status show peer, piece and traffic stats
   - **FTP / FTPES directory trees and recursive downloads**: `recursive`, `maxDepth`, `maxFiles`, `includePattern` /
