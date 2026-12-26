@@ -23,7 +23,7 @@
 ## 功能
 
 - **多协议**：HTTP/HTTPS（HTTP/1.1 与 HTTP/2 自动测速择优）、FTP/FTPS、SFTP、Metalink(.meta4)、
-  HLS（VOD + 直播、AES-128、选码率）、DASH（SegmentTemplate/List/Base、`$Time$`、音视频双轨；Rust 流式 mux 优先，回退纯 Go/ffmpeg）、
+  HLS（VOD + 直播、AES-128 分片流式下载/解密：Rust 优先、Go 兜底、选码率）、DASH（SegmentTemplate/List/Base、`$Time$`、音视频双轨；Rust 流式 mux 优先，回退纯 Go/ffmpeg）、
   BitTorrent（.torrent / magnet、选择文件、做种）、ED2K（server.met + KAD）
 - **分片并发 + 断点续传**：默认 16 连接（1~64 可调），断点续传，可选按段 SHA-256 校验（`verifyResume`）
 - **多源镜像**：`mirrors[]` 按实测延迟排序 + 故障切换；`autoMirror` 按前缀自动生成；Metalink 首源失效自动回退
@@ -44,6 +44,7 @@
   - **内核原生 MCP**：`tts-kernel mcp` 提供 MCP stdio 服务（工具 `download/status/wait/control/probe/resolve/bt/verify/extensions/protocols`）；插件仍走原 NDJSON `serve`，访问方式不变；
     JS 脚本默认用内核内置 **goja 沙箱**执行（不需要 Node.js），`jsRuntime: auto|goja|node` 可选；没有 Node.js 时首次使用会提示是否下载（`chunk_download_control {action:"install-node"}`）
   - **DASH 音视频合并（Rust 流式优先）**：`muxMode: auto|purego|ffmpeg|none`；`auto` 优先调用随包 `dsh-dl-rs mux`（只保存 sample 元数据、逐 sample 读写，峰值内存远低于整文件解析），找不到/不支持的编码再回退纯 Go、最后 ffmpeg；`purego` 只用纯 Go；默认不再依赖外部 `ffmpeg`
+  - **HLS 分片内存优化（Rust 流式解密）**：HLS 分片边下载边写入磁盘，不再把单段最多 64MiB 整段读入内存；AES-128 分片交由随包 `dsh-dl-rs decrypt` 按 128KiB 分块流式 CBC 解密（只用一份缓冲区 + 16 字节尾块），找不到 Rust 工具时回退 Go 的流式解密。网络请求仍由 Go 安全客户端完成（SSRF/Range/请求头/代理），密钥/IV 通过环境变量传入，不出现在 argv。
   - **BT 管理增强**：`trackers[]` 自定义 tracker、`trackerSubscriptions[]` 订阅（文本/JSON/bencode 自动拉取合并）、`autoSeed` 下载完成后转后台做种、`seedOnly`；`chunk_download_bt` 与 `chunk_download_status` 可看 peer / 分片 / 流量统计
   - **FTP / FTPES 目录树 + 递归下载**：`recursive`、`maxDepth`、`maxFiles`、`includePattern` / `excludePattern`；`ftps://`、`ftpes://` 走显式 AUTH TLS + PROT P，自签证书可 `ftpsInsecure`
   - **GitHub 镜像**：`githubMirror` 前缀 / `githubMirrorAuto` 内置镜像候选，自动并入 `mirrors` 故障切换

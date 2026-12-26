@@ -7,16 +7,18 @@
 //!   dsh-dl-rs checksum <file> [--algo sha256|md5|sha1|sha512] [--json]
 //!   dsh-dl-rs verify <file> --checksum <spec> [--json]
 //!   dsh-dl-rs mux <video> <audio> <out>   # 流式合并 DASH fMP4（H.264+AAC）
+//!   dsh-dl-rs decrypt <input|-> <output> [--max-bytes N]  # 流式 AES-128-CBC 解密 HLS 分片
 //!   dsh-dl-rs version
 
 mod checksum;
+mod decrypt;
 mod mux;
 mod probe;
 
 use std::process::ExitCode;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: dsh-dl-rs <probe|checksum|verify|mux|version> ...");
+    eprintln!("usage: dsh-dl-rs <probe|checksum|verify|mux|decrypt|version> ...");
     ExitCode::from(2)
 }
 
@@ -32,6 +34,10 @@ fn main() -> ExitCode {
         "mux" => match mux::cmd_mux(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => { eprintln!("mux: {e}"); ExitCode::from(1) }
+        },
+        "decrypt" => match decrypt::cmd_decrypt(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => { eprintln!("decrypt: {e}"); ExitCode::from(1) }
         },
         "version" | "--version" | "-V" => {
             println!("dsh-dl-rs {}", env!("CARGO_PKG_VERSION"));

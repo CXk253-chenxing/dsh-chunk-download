@@ -25,6 +25,7 @@
   解压防 Zip Slip / 符号链接祖先 / 覆盖已有文件 / 条目数上限；`postProcessing` 未完成前不算终态。
 - **BT 增强**：自定义 tracker、tracker 订阅、`autoSeed`/`seedOnly`、BT 统计 `btstats`/`chunk_download_bt`。
 - **FTP/FTPS/FTPES**、**GitHub 镜像**、**DASH muxer**：Rust `dsh-dl-rs mux` 流式优先（只存 sample 元数据，逐 sample 读写），回退纯 Go `mp4ff` / ffmpeg。
+- **HLS 分片**：流式落盘；AES-128 分片由 Rust `dsh-dl-rs decrypt` 分块流式解密（Go 流式兜底），不再整段读入内存。
 - **MCP（新增）**：`tts-kernel mcp` 提供 MCP stdio 服务（`initialize/tools/list/tools/call`），工具
   `download/status/wait/control/probe/resolve/bt/verify/extensions/protocols`，并有 `chunk_download*` 别名。
   **插件仍走 NDJSON `serve`，行为不变**；MCP 与 NDJSON 完全独立。
@@ -115,7 +116,7 @@
 | 引擎任务层 | `internal/engine/engine.go` | `Add`/`AddAuto`/`Wait`/`Pause`/`Cancel`/`Retry`/`Remove`、并发/限速/状态落盘 | 不依赖具体协议细节 |
 | 协议下载器 | `http.go`、`hls.go`、`dash.go`、`ftp.go`、`sftp.go`、`bt*.go`、`ed2k.go`、`metalink.go` | 各协议发现/分片/拼接/续传/校验 | 不修改插件配置或 UI 状态 |
 | 共享安全/工具 | `ssrf.go`、`paths.go`、`checksum.go`、`postprocess.go`、`jsruntime.go`、`extensions.go`、`resolver.go` | SSRF、路径清洗、校验、解压、JS 沙箱、扩展、解析器调度 | 不单协议特化 |
-| 外部工具 | `rust/`、Node、ffmpeg、goja | 协议探测/校验、DASH 流式 mux、JS 解析（Node 兜底）、JS 沙箱 | 不作为可信内核状态源 |
+| 外部工具 | `rust/`、Node、ffmpeg、goja | 协议探测/校验、DASH 流式 mux、HLS 流式解密、JS 解析（Node 兜底）、JS 沙箱 | 不作为可信内核状态源 |
 
 ---
 
@@ -128,14 +129,14 @@
 - 测试：`npm test`（`node --test test/plugin.test.mjs test/kernel.test.mjs test/client.test.mjs test/render.test.mjs`）
 - 打包：`npm run pack:plugin` → `dsh-chunk-download-0.6.0.tgz`（排除 `.git`、`rust/target`、`node_modules`、`*.tgz`；包含 `bin`、`rust` 源码）
 - npm 发布准备（可选，暂未发布）：`package.json` 的 `files` 已整理为 `index.js/client.js/lib/locale/icon.svg/cordis.patch.yml/README*/CHANGELOG.md/LICENSE/docs/assets/bin/rust/src/Cargo.toml/Cargo.lock`，
-  不含 `rust/target`；`npm pack --dry-run` 当前 29 files、约 27.3MB tarball / 72.6MB 解包；凭证在本机 `/root/.npmrc`（不回显，发布时 `npm whoami` 验证）。
+  不含 `rust/target`；`npm pack --dry-run` 当前 30 files、约 28.1MB tarball / 74.1MB 解包；凭证在本机 `/root/.npmrc`（不回显，发布时 `npm whoami` 验证）。
 - Rust 工具：
   ```bash
   cd rust && cargo build --release                     # Linux host 原生
   cargo build --release --target aarch64-linux-android  # Android arm64
   ```
   然后放到 `bin/<platform>/dsh-dl-rs`（当前 `bin/linux-arm64`、`bin/android-arm64`）。
-  工具包含 `probe/checksum/verify/mux`（`mux` 使用 `mp4` + `bytes` crate 做 DASH 流式合并；插件通过 `TTS_RUST_TOOL` 把路径传给内核子进程）。
+  工具包含 `probe/checksum/verify/mux/decrypt`（`mux` 使用 `mp4` + `bytes` crate 做 DASH 流式合并；`decrypt` 使用 `aes` crate 做 HLS AES-128-CBC 流式分块解密，密钥/IV 走 `TTS_HLS_KEY`/`TTS_HLS_IV` 环境变量；插件通过 `TTS_RUST_TOOL` 把路径传给内核子进程）。
 - Android 内核二进制：在内核仓库用 `scripts/build-android.sh`（宿主交叉编译）后放到 `bin/android-arm64/tts-kernel`；
   Linux 内核用 `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o bin/linux-arm64/tts-kernel .`。
 - 注意：`bin/*/tts-kernel` 是内置产物（会随插件包发布），修改内核后必须重建两个平台的二进制。
@@ -310,6 +311,7 @@
 - **SSRF 与测试/局域网**：默认严格会拦 `192.168.x`；但回环源任务必须放行 `127.0.0.1`（否则本地测试全挂）。规则是 `allowLoopback = allowPrivate || originLoopback(originHost)`；公网源重定向到回环仍拦。`--allow-private`/`allowPrivateNetwork` 显式放行。
 - **HTML 误判**：只按 Content-Type 会把 `escape.txt`（测试服务器把 .txt 标成 text/html）误杀；只按前缀又会漏掉 206 1 字节的分享页 → 结合 Content-Type + 前缀嗅探，Range 206 再发一次无 Range 请求；gzip 前缀先解压再嗅探。
 - **DASH mux 内存峰值**：Go `mp4ff.DecodeFile` 会把两条输入轨整文件读入内存；`muxMode=auto` 先调用随包 Rust `dsh-dl-rs mux`（只存 sample 元数据、逐 sample 读写），失败再回退纯 Go/ffmpeg。Rust 工具由插件通过 `TTS_RUST_TOOL` 注入内核子进程环境；找不到时保持 Go 回退。
+- **HLS 分片内存峰值**：旧实现 `hlsSegmentBytes` 把每个分片整段读入内存（上限 64MiB）再整段 AES 解密，最多 8 并发时峰值可能数百 MiB。现在 `hlsSegmentToFile` 流式写盘；AES-128 由 `dsh-dl-rs decrypt` 逐块解密（stdin 密文，密钥/IV 走环境变量），Rust 缺失时回退 Go 的 `streamHLSAES128`；Go 网络客户端仍负责 SSRF 校验、Range、请求头与代理。
 - **Range + gzip**：分段无法直接解压；probe 发现 gzip 强制 `SupportsRange=false` 走单流，`downloadSingle` 解压，`Total` 以解压后为准。
 - **goja 默认与退出**：goja 没有 `setTimeout`，测试脚本不能用；`process.exit(0)` 要视为成功；默认 `jsRuntime` 只能用 goja，脚本 require 时抛 `NEED_NODE`（不得静默回退 node）；`auto` 才回退。
 - **goja 内存炸弹**：goja 本身无内存上限 → `__js-sandbox` 独立子进程 + `RLIMIT_AS`；Linux 4GiB 够用，**Android CGO 二进制启动即占约 12GB 虚拟地址**，固定 4GiB 会在运行时分配阶段 `cannot allocate memory` → Android 按 `/proc/self/status` 的 `VmSize + 1GiB` 设置。

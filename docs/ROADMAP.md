@@ -30,5 +30,5 @@
 ## 相关位置
 
 - Go 内核源码：`/root/tts-kernel`（`internal/engine/`、README 的 M0–M6.6 说明）
-- Rust 工具：`rust/`（`probe` 协议探测、`checksum`/`verify` 多算法校验）
+- Rust 工具：`rust/`（`probe` 协议探测、`checksum`/`verify` 多算法校验、`mux` DASH 流式合并、`decrypt` HLS 流式 AES-128 解密）
 - 插件：`index.js`（工具/路由/通知）、`client.js`（工具栏进度条/通知/面板）、`lib/kernel.js`（内核客户端）

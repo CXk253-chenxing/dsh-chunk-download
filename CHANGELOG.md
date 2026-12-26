@@ -10,6 +10,7 @@
 
 - **0.6.0 补强（2026-12-25，内核优先）**：
   - **启动优化（2026-12-26）**：插件 apply **不再主动启动内核**；**UI 轮询（`/chunk-download/tasks`）也绝不拉起内核**，未启动时读取 `stateDir/plugin/tasks-cache.json` 的落盘快照。只有首次工具调用或显式控制操作才启动内核（之前 apply 后 4 秒内 UI 轮询就会请求 /tasks → `refresh()` → `initKernel()`，仍会 exec 36MB 内核两次：version + serve，等于没有惰性化）。应用启动本身保持 10ms 级。同时发现 keepalive 名单仍强制保活本插件，临时停用需在 `/root/.dsh/plugin-keepalive.json` 的 `paused` 中加入 `dsh-chunk-download`（已配置）。
+  - **HLS 分片内存优化（Rust 流式解密）**：HLS 分片改为边下载边写入磁盘，不再把单段最多 64MiB 整段读入内存再解密；AES-128 分片优先交给 `dsh-dl-rs decrypt`（`aes` crate，128KiB 分块 + 只保留一个尾块做 PKCS#7 去填充），工具缺失时回退 Go 流式解密。网络请求仍走 Go 安全客户端（SSRF/Range/请求头/代理），密钥/IV 通过环境变量传递、不出现在 argv。覆盖 VOD 与直播；新增 600KB 跨块加密分片回归测试。
   - **DASH 流式合并（Rust 优先）**：`muxMode=auto` 优先调用 `dsh-dl-rs mux`（`mp4` crate；只保存 sample 元数据，逐 sample 读写，峰值内存远低于整文件解析），失败回退纯 Go `mp4ff`/ffmpeg；插件通过 `TTS_RUST_TOOL` 把 Rust 工具路径传给内核。Rust 工具新增 `mux` 子命令（H.264 + AAC），Android/Linux 二进制已重建。
   - **网盘分享页不再静默下载 HTML**：`looksLikeSharePage` 命中（百度/夸克/123pan/阿里/蓝奏等）且没装 yt-dlp 时，不再把分享页当文件下；
     内核探测到 HTML 分享页/错误页时任务明确失败并提示「需要 yt-dlp 或解析脚本」（`allowHTML` 显式放行；`.html/.htm` 链接视为用户明确要网页）。

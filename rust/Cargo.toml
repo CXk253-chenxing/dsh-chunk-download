@@ -3,7 +3,7 @@ name = "dsh-dl-rs"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Rust helper tools for dsh-chunk-download: protocol probe + checksum verify + streaming DASH mux"
+description = "Rust helper tools for dsh-chunk-download: protocol probe + checksum verify + streaming DASH mux + streaming HLS AES-128 decrypt"
 
 [[bin]]
 name = "dsh-dl-rs"
@@ -20,6 +20,7 @@ hex = "0.4"
 base64 = "0.22"
 mp4 = "0.14"
 bytes = "1"
+aes = "0.8"
 
 [profile.release]
 opt-level = "z"
