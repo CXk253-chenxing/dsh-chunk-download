@@ -23,3 +23,6 @@ rust/target/
 
 # CI 临时下载的内核
 ci-bin/
+
+# 本地自检/优化文档（不推 GitHub、不进 npm 包）
+docs/local/
