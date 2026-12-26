@@ -1206,3 +1206,44 @@ test('chunk_download_rpc：启动/查询/停止 aria2 JSON-RPC 端点', async ()
     await dispose()
   }
 })
+
+test('设备桥：完成通知 + export 自动导出 + 手动导出', async () => {
+  const payload = makePayload(256 * 1024)
+  const server = await startFileServer({ payload })
+  const calls = []
+  const bridge = http.createServer((req, res) => {
+    calls.push(req.url)
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ ok: true, path: '/sdcard/Download/DeepSeekHarness/bridge.bin' }))
+  })
+  await new Promise((resolve) => bridge.listen(0, '127.0.0.1', resolve))
+  const bridgePort = bridge.address().port
+  const root = await makeTempDir()
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, {
+    dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), connections: 2,
+    bridgeUrl: `http://127.0.0.1:${bridgePort}`, notifyOnComplete: true,
+  })
+  const download = tools.get('chunk_download')
+  const wait = tools.get('chunk_download_wait')
+  const control = tools.get('chunk_download_control')
+  try {
+    const started = await download.execute({ url: server.url, filename: 'bridge.bin', export: true })
+    assert.equal(started.ok, true)
+    const done = await wait.execute({ id: started.task.id, timeoutMs: 30000 })
+    assert.equal(done.task.status, 'completed')
+    const deadline = Date.now() + 4000
+    while (Date.now() < deadline && !(calls.some((u) => u.startsWith('/app/notify?title=')) && calls.some((u) => u.startsWith('/app/export?path=')))) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    assert.ok(calls.some((u) => u.startsWith('/app/notify?title=')), `完成通知未调用: ${calls}`)
+    assert.ok(calls.some((u) => u.startsWith('/app/export?path=')), `自动导出未调用: ${calls}`)
+    const exported = await control.execute({ action: 'export', id: started.task.id })
+    assert.equal(exported.ok, true)
+    assert.ok(calls.filter((u) => u.startsWith('/app/export?path=')).length >= 2, `手动导出未调用: ${calls}`)
+  } finally {
+    await dispose()
+    await server.close()
+    await new Promise((resolve) => bridge.close(resolve))
+  }
+})
