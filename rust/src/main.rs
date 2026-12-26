@@ -1,20 +1,22 @@
 //! SPDX-License-Identifier: MIT
-//! dsh-dl-rs —— dsh-chunk-download 的 Rust 工具（协议探测 / 多算法校验）。
+//! dsh-dl-rs —— dsh-chunk-download 的 Rust 工具（协议探测 / 多算法校验 / DASH 流式 mux）。
 //! 与 Go 内核 `dsh-dl` 配套：插件通过 `chunk_download_probe` / `chunk_download_verify` 调用。
 //!
 //!   dsh-dl-rs probe <url> [--header K:V]... [--header-stdin] [--user-agent UA]
 //!     --header-stdin: 从 stdin 读取 `Key: Value` 行作为请求头（避免凭据出现在 ps 的命令行参数里）
 //!   dsh-dl-rs checksum <file> [--algo sha256|md5|sha1|sha512] [--json]
 //!   dsh-dl-rs verify <file> --checksum <spec> [--json]
+//!   dsh-dl-rs mux <video> <audio> <out>   # 流式合并 DASH fMP4（H.264+AAC）
 //!   dsh-dl-rs version
 
 mod checksum;
+mod mux;
 mod probe;
 
 use std::process::ExitCode;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: dsh-dl-rs <probe|checksum|verify|version> ...");
+    eprintln!("usage: dsh-dl-rs <probe|checksum|verify|mux|version> ...");
     ExitCode::from(2)
 }
 
@@ -27,6 +29,10 @@ fn main() -> ExitCode {
         "probe" => cmd_probe(&args[1..]),
         "checksum" => cmd_checksum(&args[1..]),
         "verify" => cmd_verify(&args[1..]),
+        "mux" => match mux::cmd_mux(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => { eprintln!("mux: {e}"); ExitCode::from(1) }
+        },
         "version" | "--version" | "-V" => {
             println!("dsh-dl-rs {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS

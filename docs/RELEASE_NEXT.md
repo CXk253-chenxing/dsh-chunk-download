@@ -40,7 +40,7 @@
 - 扩展/功能注册通道：`extensions` / `register` / `unregister`、scheme resolver、`download.completed|failed` hooks、`--extension`/`TTS_EXTENSIONS`。
 - 下载后处理：`autoExtract`（zip/7z/rar/tar*）、`extractDir`/`extractDelete`、`category`/`autoClassify`、`postScript`、`webhooks`。
 - BT 增强：自定义 tracker、tracker 订阅、`autoSeed`/`seedOnly`、`btstats`。
-- FTP 目录树 + FTPES；GitHub 镜像；纯 Go DASH A/V muxer。
+- FTP 目录树 + FTPES；GitHub 镜像；DASH A/V muxer：Rust `dsh-dl-rs mux` 流式优先（只存 sample 元数据、逐 sample 读写），回退纯 Go `mp4ff`/ffmpeg。
 - **MCP stdio 服务**：`tts-kernel mcp`（JSON-RPC 2.0；`initialize`/`tools/list`/`tools/call`）；
   工具 `download/status/wait/control/probe/resolve/bt/verify/extensions/protocols`，并兼容 `chunk_download*` 别名。
 - **NDJSON `version` op**：版本/协议 API 握手，供插件校验兼容性。
@@ -92,8 +92,9 @@
   只在显式 `jsRuntime=node/auto` 时回退 Node。
 - 下载后处理：`autoExtract`、`extractDir`/`extractDelete`、`category`/`autoClassify`、`postScript`、`webhooks`。
 - BT 管理：`trackers`、`trackerSubscriptions`、`autoSeed`、`seedOnly`、`chunk_download_bt`、`btstats`。
-- FTP 目录树 + FTPES、GitHub 镜像、纯 Go DASH muxer、递归（HTTP/FTP）。
+- FTP 目录树 + FTPES、GitHub 镜像、DASH Rust 流式 mux 优先（回退纯 Go/ffmpeg）、递归（HTTP/FTP）。
 - **内核原生 MCP**：`tts-kernel mcp`（独立于插件 NDJSON；插件仍用 `serve`，访问方式不变）。
+- **DASH 流式合并**：`muxMode=auto` 优先调用随包 `dsh-dl-rs mux`（峰值内存更低），回退纯 Go/ffmpeg。
 - **Android 运行支持**：`platformKey()`/`kernelAssetName()` 识别 Android（Termux / DSH Android 容器 / `TTS_PLATFORM`）；
   随包 `bin/android-arm64/tts-kernel` 与 `dsh-dl-rs`；映射 Release 的 `tts-kernel-android-*` 资产。
 - 新增 `allowPrivateNetwork` / `allowHTML` 配置与工具参数；`cordis.patch.yml` 已加默认值。
@@ -156,7 +157,7 @@ npm run pack:plugin
 - 已修正 `package.json` 的 `files`，确保 npm 包包含运行时必需文件且不含 `rust/target`：
   - 包含：`index.js`、`client.js`、`lib/*.js`、`locale/*.json`、`icon.svg`、`cordis.patch.yml`、`README*.md`、`CHANGELOG.md`、`LICENSE`、`docs/*.md`、`docs/*.yml`、`assets/*.svg`、`bin`、`rust/src`、`rust/Cargo.toml`、`rust/Cargo.lock`
   - 排除：`rust/target`（否则包会多 180MB+）、`.git`、`node_modules`、`*.tgz`
-- 当前本地 `npm pack --dry-run --json` 结果：28 files，包大小约 27.1MB，解包约 72.3MB（含 linux-arm64 + android-arm64 内核与 Rust 工具）。
+- 当前本地 `npm pack --dry-run --json` 结果：29 files，包大小约 27.3MB，解包约 72.6MB（含 linux-arm64 + android-arm64 内核与 Rust 工具）。
 - 不要用 `npm publish` 代替 GitHub Release：先发内核 GitHub Release（含 Android 资产与 `SHA256SUMS`），再发插件 npm/GitHub Release。
 - 发布命令（届时才执行）：`npm pack --dry-run` → `npm publish`（`prepublishOnly` 会自动跑 `npm test`）→ `npm view dsh-chunk-download version` / `npm i -g dsh-chunk-download` 验证。
 - 若 npm 用户名/组织与 GitHub 不同，仍需 `package.json` 的 repository/homepage 指向 `CXk253-chenxing/dsh-chunk-download`。

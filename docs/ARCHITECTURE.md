@@ -24,7 +24,7 @@
 - **下载后处理**：`autoExtract`（zip/7z/rar/tar*）、`extractDir`/`extractDelete`、`category`/`autoClassify`、`postScript`、`webhooks`；
   解压防 Zip Slip / 符号链接祖先 / 覆盖已有文件 / 条目数上限；`postProcessing` 未完成前不算终态。
 - **BT 增强**：自定义 tracker、tracker 订阅、`autoSeed`/`seedOnly`、BT 统计 `btstats`/`chunk_download_bt`。
-- **FTP/FTPS/FTPES**、**GitHub 镜像**、**DASH 纯 Go muxer**。
+- **FTP/FTPS/FTPES**、**GitHub 镜像**、**DASH muxer**：Rust `dsh-dl-rs mux` 流式优先（只存 sample 元数据，逐 sample 读写），回退纯 Go `mp4ff` / ffmpeg。
 - **MCP（新增）**：`tts-kernel mcp` 提供 MCP stdio 服务（`initialize/tools/list/tools/call`），工具
   `download/status/wait/control/probe/resolve/bt/verify/extensions/protocols`，并有 `chunk_download*` 别名。
   **插件仍走 NDJSON `serve`，行为不变**；MCP 与 NDJSON 完全独立。
@@ -115,7 +115,7 @@
 | 引擎任务层 | `internal/engine/engine.go` | `Add`/`AddAuto`/`Wait`/`Pause`/`Cancel`/`Retry`/`Remove`、并发/限速/状态落盘 | 不依赖具体协议细节 |
 | 协议下载器 | `http.go`、`hls.go`、`dash.go`、`ftp.go`、`sftp.go`、`bt*.go`、`ed2k.go`、`metalink.go` | 各协议发现/分片/拼接/续传/校验 | 不修改插件配置或 UI 状态 |
 | 共享安全/工具 | `ssrf.go`、`paths.go`、`checksum.go`、`postprocess.go`、`jsruntime.go`、`extensions.go`、`resolver.go` | SSRF、路径清洗、校验、解压、JS 沙箱、扩展、解析器调度 | 不单协议特化 |
-| 外部工具 | `rust/`、Node、ffmpeg、goja | 协议探测/校验、JS 解析（Node 兜底）、DASH mux、JS 沙箱 | 不作为可信内核状态源 |
+| 外部工具 | `rust/`、Node、ffmpeg、goja | 协议探测/校验、DASH 流式 mux、JS 解析（Node 兜底）、JS 沙箱 | 不作为可信内核状态源 |
 
 ---
 
@@ -128,13 +128,14 @@
 - 测试：`npm test`（`node --test test/plugin.test.mjs test/kernel.test.mjs test/client.test.mjs test/render.test.mjs`）
 - 打包：`npm run pack:plugin` → `dsh-chunk-download-0.6.0.tgz`（排除 `.git`、`rust/target`、`node_modules`、`*.tgz`；包含 `bin`、`rust` 源码）
 - npm 发布准备（可选，暂未发布）：`package.json` 的 `files` 已整理为 `index.js/client.js/lib/locale/icon.svg/cordis.patch.yml/README*/CHANGELOG.md/LICENSE/docs/assets/bin/rust/src/Cargo.toml/Cargo.lock`，
-  不含 `rust/target`；`npm pack --dry-run` 当前 28 files、约 27.1MB tarball / 72.3MB 解包；凭证在本机 `/root/.npmrc`（不回显，发布时 `npm whoami` 验证）。
+  不含 `rust/target`；`npm pack --dry-run` 当前 29 files、约 27.3MB tarball / 72.6MB 解包；凭证在本机 `/root/.npmrc`（不回显，发布时 `npm whoami` 验证）。
 - Rust 工具：
   ```bash
   cd rust && cargo build --release                     # Linux host 原生
   cargo build --release --target aarch64-linux-android  # Android arm64
   ```
   然后放到 `bin/<platform>/dsh-dl-rs`（当前 `bin/linux-arm64`、`bin/android-arm64`）。
+  工具包含 `probe/checksum/verify/mux`（`mux` 使用 `mp4` + `bytes` crate 做 DASH 流式合并；插件通过 `TTS_RUST_TOOL` 把路径传给内核子进程）。
 - Android 内核二进制：在内核仓库用 `scripts/build-android.sh`（宿主交叉编译）后放到 `bin/android-arm64/tts-kernel`；
   Linux 内核用 `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o bin/linux-arm64/tts-kernel .`。
 - 注意：`bin/*/tts-kernel` 是内置产物（会随插件包发布），修改内核后必须重建两个平台的二进制。
@@ -258,7 +259,7 @@
 │   │   ├── engine.go/types.go/paths.go      # 任务、调度、状态、路径
 │   │   ├── http.go                          # HTTP/HTTPS：探测、分片、续传、校验、HTML/gzip/文件名
 │   │   ├── ssrf.go                          # SSRF：URL/DNS/拨号/代理目标/回环规则
-│   │   ├── hls.go/dash.go/mux.go            # HLS/DASH 与纯 Go muxer
+│   │   ├── hls.go/dash.go/mux.go/mux_rust.go # HLS/DASH、纯 Go muxer、Rust 流式 mux 调度
 │   │   ├── ftp.go/sftp.go/bt.go/bt_manage.go/ed2k.go/metalink.go
 │   │   ├── resolver.go/jsruntime.go/resolve_expand.go  # yt-dlp/JS/command、goja 沙箱、递归
 │   │   ├── extensions.go                  # 扩展/功能注册、scheme resolver、hooks
@@ -308,6 +309,7 @@
 - **`originHost` 在分段请求丢失**：`segmentOnce` 重新读 `task.Options` 导致跨域敏感头过滤失效 → `Add`/`download` 把 `originHost`/`originScheme` 持久化到任务 Options，补回归测试。
 - **SSRF 与测试/局域网**：默认严格会拦 `192.168.x`；但回环源任务必须放行 `127.0.0.1`（否则本地测试全挂）。规则是 `allowLoopback = allowPrivate || originLoopback(originHost)`；公网源重定向到回环仍拦。`--allow-private`/`allowPrivateNetwork` 显式放行。
 - **HTML 误判**：只按 Content-Type 会把 `escape.txt`（测试服务器把 .txt 标成 text/html）误杀；只按前缀又会漏掉 206 1 字节的分享页 → 结合 Content-Type + 前缀嗅探，Range 206 再发一次无 Range 请求；gzip 前缀先解压再嗅探。
+- **DASH mux 内存峰值**：Go `mp4ff.DecodeFile` 会把两条输入轨整文件读入内存；`muxMode=auto` 先调用随包 Rust `dsh-dl-rs mux`（只存 sample 元数据、逐 sample 读写），失败再回退纯 Go/ffmpeg。Rust 工具由插件通过 `TTS_RUST_TOOL` 注入内核子进程环境；找不到时保持 Go 回退。
 - **Range + gzip**：分段无法直接解压；probe 发现 gzip 强制 `SupportsRange=false` 走单流，`downloadSingle` 解压，`Total` 以解压后为准。
 - **goja 默认与退出**：goja 没有 `setTimeout`，测试脚本不能用；`process.exit(0)` 要视为成功；默认 `jsRuntime` 只能用 goja，脚本 require 时抛 `NEED_NODE`（不得静默回退 node）；`auto` 才回退。
 - **goja 内存炸弹**：goja 本身无内存上限 → `__js-sandbox` 独立子进程 + `RLIMIT_AS`；Linux 4GiB 够用，**Android CGO 二进制启动即占约 12GB 虚拟地址**，固定 4GiB 会在运行时分配阶段 `cannot allocate memory` → Android 按 `/proc/self/status` 的 `VmSize + 1GiB` 设置。
@@ -327,10 +329,10 @@
 - **入口/协议层**（`main.go`、`mcp.go`、`internal/aria2`）：参数/字段白名单、NDJSON `rid`/一次一答、长操作信号量、MCP JSON-RPC、RPC 鉴权/CORS、扩展加载。
 - **引擎任务层**（`engine.go`）：`Add`/`AddAuto`/`Wait`/`Pause`/`Resume`/`Cancel`/`Retry`/`RemoveResult`/`PurgeResults`、队列/并发/主机信号量/令牌桶、`saveState`、`doneCh`/事件、`PostProcessing`。
 - **解析/展开层**（`resolver.go`、`jsruntime.go`、`resolve_expand.go`）：`ResolveOnly`/`AddResolved`/`ExpandAdd`；yt-dlp/JS/command/ext；goja 子进程；递归展开；sharePage 提示。
-- **协议层**（`http.go`、`hls.go`、`dash.go`、`mux.go`、`ftp.go`、`sftp.go`、`bt.go`、`bt_manage.go`、`ed2k.go`、`metalink.go`）：探测、Range/分片/续传/拼接/校验/清单解析/BT 状态。
+- **协议层**（`http.go`、`hls.go`、`dash.go`、`mux.go`、`mux_rust.go`、`ftp.go`、`sftp.go`、`bt.go`、`bt_manage.go`、`ed2k.go`、`metalink.go`）：探测、Range/分片/续传/拼接/校验/清单解析/BT 状态。
 - **安全/工具层**（`ssrf.go`、`paths.go`、`checksum.go`、`postprocess.go`、`extensions.go`）：SSRF、路径/符号链接、校验、解压、扩展/hook、敏感头。
 - **存储/进程层**（状态文件、`parentdeath_linux.go`、`rlimit_*.go`）：任务持久化、父进程退出保护、沙箱资源限制。
-- **外部辅助**：Rust `dsh-dl-rs`（probe/checksum/verify）、Node（JS auto 兜底）、ffmpeg（DASH mux 回退）、goja。
+- **外部辅助**：Rust `dsh-dl-rs`（probe/checksum/verify/mux）、Node（JS auto 兜底）、ffmpeg（DASH mux 回退）、goja。
 
 ---
 

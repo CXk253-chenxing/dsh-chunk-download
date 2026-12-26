@@ -48,7 +48,7 @@ const PROMPT_TEXT = [
   '- FTP 目录树 / 网页递归：`chunk_download {url, recursive: true, maxDepth?, maxFiles?, includePattern?, excludePattern?}`；FTPES 自签证书加 `ftpsInsecure: true`',
   '- BT 管理：`trackers?`（自定义 tracker）、`trackerSubscriptions?`（订阅地址）、`autoSeed?`（下完转后台做种）；统计用 `chunk_download_bt {id?, detail?}`',
   '- 下载后处理：`autoExtract?`（zip/7z/rar/tar*）、`extractDir?`、`extractDelete?`、`category?` / `autoClassify?`、`postScript?`（本地脚本，文件路径作 argv[1]）、`webhooks?`（POST JSON）',
-  '- GitHub 加速：`githubMirror?`（镜像前缀）、`githubMirrorAuto?`；DASH 音视频合并默认内置纯 Go muxer（`muxMode?: auto|purego|ffmpeg|none`），无外部 ffmpeg 依赖',
+  '- GitHub 加速：`githubMirror?`（镜像前缀）、`githubMirrorAuto?`；DASH 音视频合并默认 Rust 流式 muxer 优先（`muxMode?: auto|purego|ffmpeg|none`），回退纯 Go/ffmpeg，无外部 ffmpeg 依赖',
   '- 跟进：`chunk_download_status {id?}`；`chunk_download_wait {id, timeoutMs?}`；`chunk_download_probe {url}`（协议探测，Rust 工具）；`chunk_download_verify {path, checksum?}`（多算法校验，Rust 工具）',
   '- 干预：`chunk_download_control {id?, action: pause|resume|cancel|retry|remove|export|clear|pauseAll|resumeAll|limit, rate?, deleteFile?}`',
   '- 桌面侧边栏 / 会话标题栏 / 输入框工具栏会实时显示进度；完成后可 `export: true` 或 `control {action:"export"}` 送进手机 Download/DeepSeekHarness',
@@ -461,6 +461,8 @@ export function apply(ctx, config = {}) {
         binary: kernelBinary,
         stateDir: options.stateDir,
         args: serveArgs,
+        // 让内核找到插件侧的 Rust 工具（DASH 流式 mux 等）；没有工具时内核自动回退 Go/ffmpeg
+        env: rustTool ? { TTS_RUST_TOOL: rustTool } : null,
         log: (level, message) => log(level, message),
         onEvent: (ev) => handleKernelEvent(ev),
       })
@@ -1526,7 +1528,7 @@ export function apply(ctx, config = {}) {
     webhooks: { type: 'array', items: { type: 'string' }, description: '完成后 POST JSON 通知的 URL（http/https）' },
     githubMirror: { type: 'string', description: 'GitHub 下载镜像前缀（如 https://gh-proxy.com/）' },
     githubMirrorAuto: { type: 'boolean', description: 'GitHub 链接自动附带内置镜像候选' },
-    muxMode: { type: 'string', enum: ['auto', 'purego', 'ffmpeg', 'none'], description: 'DASH 音视频合并：auto（默认内置纯 Go 优先，失败回退 ffmpeg）/ purego / ffmpeg / none' },
+    muxMode: { type: 'string', enum: ['auto', 'purego', 'ffmpeg', 'none'], description: 'DASH 音视频合并：auto（默认 Rust 流式 mux 优先，回退纯 Go，再回退 ffmpeg）/ purego / ffmpeg / none' },
     export: { type: 'boolean', description: 'true = 完成后自动送进手机 Download/DeepSeekHarness' },
     waitMs: { type: 'integer', description: '>0 时阻塞等待任务结束（毫秒，建议 ≤120000），默认 0 立即返回' },
   }

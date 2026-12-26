@@ -23,7 +23,7 @@
 
 - **Protocols**: HTTP/HTTPS (auto-picks HTTP/1.1 or HTTP/2 by small-sample speed test), FTP/FTPS, SFTP,
   Metalink (.meta4), HLS (VOD + live, AES-128, quality cap), DASH (SegmentTemplate/List/Base, `$Time$`,
-  audio+video with ffmpeg mux), BitTorrent (.torrent/magnet, file selection, seeding), ED2K (server.met + KAD)
+  audio+video merged by the streaming Rust muxer first, then pure-Go, then ffmpeg fallback), BitTorrent (.torrent/magnet, file selection, seeding), ED2K (server.met + KAD)
 - **Parallel ranges + resume**: 16 connections by default (1–64), resume across restarts, optional per-segment SHA-256 check
 - **Mirrors**: `mirrors[]` sorted by measured latency with failover; `autoMirror` from configured prefixes; Metalink fallback
 - **Rate limit**: per task and global (HTTP family / HLS / DASH / BT), adjustable at runtime
@@ -40,8 +40,9 @@
 - **New in 0.6.0**:
   - **Resolver**: `resolver: auto|ytdlp|js|command|none` plus `resolverScript` / `resolverCommand` / `resolverPath`;
     parses video pages, playlists (`playlist`) and netdisk shares (`netdisk`); resolved URLs are still downloaded by the kernel
-  - **Built-in pure-Go DASH A/V muxer**: no external `ffmpeg` needed by default (`muxMode: auto|purego|ffmpeg|none`;
-    auto tries pure Go first, then ffmpeg, then keeps separate tracks)
+  - **DASH A/V mux (Rust streaming first)**: `muxMode: auto|purego|ffmpeg|none`; `auto` prefers the bundled
+    `dsh-dl-rs mux` helper (keeps only sample metadata and copies one sample at a time — much lower peak memory than
+    parsing whole files), falls back to pure Go, then ffmpeg, then keeps separate tracks; `purego` stays pure Go
   - **BT management**: custom `trackers[]`, `trackerSubscriptions[]` (text/JSON/bencode, fetched and merged), `autoSeed`
     (seeds in the background after completion), `seedOnly`; `chunk_download_bt` / status show peer, piece and traffic stats
   - **FTP / FTPES directory trees and recursive downloads**: `recursive`, `maxDepth`, `maxFiles`, `includePattern` /

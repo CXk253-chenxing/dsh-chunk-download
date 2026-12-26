@@ -9,6 +9,7 @@
 跨度较大的一次更新（NDJSON 协议不变，插件仍走 NDJSON over stdio）：
 
 - **0.6.0 补强（2026-12-25，内核优先）**：
+  - **DASH 流式合并（Rust 优先）**：`muxMode=auto` 优先调用 `dsh-dl-rs mux`（`mp4` crate；只保存 sample 元数据，逐 sample 读写，峰值内存远低于整文件解析），失败回退纯 Go `mp4ff`/ffmpeg；插件通过 `TTS_RUST_TOOL` 把 Rust 工具路径传给内核。Rust 工具新增 `mux` 子命令（H.264 + AAC），Android/Linux 二进制已重建。
   - **网盘分享页不再静默下载 HTML**：`looksLikeSharePage` 命中（百度/夸克/123pan/阿里/蓝奏等）且没装 yt-dlp 时，不再把分享页当文件下；
     内核探测到 HTML 分享页/错误页时任务明确失败并提示「需要 yt-dlp 或解析脚本」（`allowHTML` 显式放行；`.html/.htm` 链接视为用户明确要网页）。
   - **Content-Disposition 文件名解码**：支持 `filename*=ISO-8859-1''...`（UTF-8/Latin-1/CP1252）与 MIME encoded-word（`=?UTF-8?B?...?=` / `Q`）。
