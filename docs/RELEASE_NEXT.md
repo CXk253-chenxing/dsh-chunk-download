@@ -71,7 +71,7 @@
 
 ## 验证
 - `go vet ./...`、`go test -count=1 ./...` 全绿（含 e2e 16/16、MCP 用例；`TestE2EED2K` 需 `DSH_E2E_ED2K_LINK`）
-- 插件 `npm test` 51 项（50 pass / 1 可选跳过）
+- 插件 `npm test` 53 项（52 pass / 1 可选跳过）
 - 安全攻击 `node scripts/security-attack.mjs` 24/24
 - Android 内置二进制实测可响应 `version` / MCP `initialize` / `tools/list`
 
@@ -114,7 +114,7 @@
 - `dsh-chunk-download-0.6.0.tgz`（`npm run pack:plugin` 生成；包含 `bin/` 内置内核/Rust 工具与 `rust/` 源码）
 
 ## 验证
-- `npm run check`；`npm test`（51 项：50 pass / 1 可选跳过）
+- `npm run check`；`npm test`（53 项：52 pass / 1 可选跳过）
 - `node scripts/security-attack.mjs`（24 项全过）
 - 安装后：插件加载 ≤ 秒级（异步内核启动）；`chunk_download_control {action:"node-status"}` 可查 Node 环境
 

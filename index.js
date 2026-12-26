@@ -292,6 +292,40 @@ export function apply(ctx, config = {}) {
   }
   const terminalTimers = new Map()
 
+  // 任务列表缓存：UI 轮询在未启动内核时直接读这份快照，避免插件加载/页面刷新时被动拉起内核。
+  // 只有工具调用或控制操作才启动内核；内核在线后每次成功 list 都会刷新缓存。
+  const taskCacheFile = path.join(options.stateDir, 'plugin', 'tasks-cache.json')
+  let taskCacheLoad = null
+  let taskCacheJson = ''
+  function ensureTaskCacheLoaded() {
+    if (!taskCacheLoad) taskCacheLoad = (async () => {
+      try {
+        const raw = await fsp.readFile(taskCacheFile, 'utf8')
+        const saved = JSON.parse(raw)
+        if (Array.isArray(saved)) {
+          for (const t of saved) {
+            if (t && typeof t.id === 'string' && !state.tasks.has(t.id)) state.tasks.set(t.id, t)
+          }
+          taskCacheJson = raw
+        }
+      } catch (error) {
+        if (error?.code !== 'ENOENT') log('warn', `读取任务缓存失败（忽略）：${error?.message ?? error}`)
+      }
+    })()
+    return taskCacheLoad
+  }
+  async function persistTaskCache() {
+    try {
+      const raw = JSON.stringify([...state.tasks.values()])
+      if (raw === taskCacheJson) return
+      await fsp.mkdir(path.dirname(taskCacheFile), { recursive: true })
+      await fsp.writeFile(taskCacheFile, raw)
+      taskCacheJson = raw
+    } catch (error) {
+      log('warn', `写入任务缓存失败（忽略）：${error?.message ?? error}`)
+    }
+  }
+
   // 「清理已完成 / 移除」的隐藏列表要落盘：内核状态文件里仍保留历史任务，重启/重载插件后不该再冒出来
   const hiddenFile = path.join(options.stateDir, 'hidden.json')
   try {
@@ -713,10 +747,15 @@ export function apply(ctx, config = {}) {
     terminalTimers.set(id, timer)
   }
 
-  async function refresh() {
-    initKernel()
+  // startKernel=false 供 UI 轮询使用：只读内存/落盘缓存，绝不拉起内核。
+  // 工具调用（getKernel）和显式控制操作才会启动内核。
+  async function refresh({ startKernel = true } = {}) {
+    await ensureTaskCacheLoaded()
+    if (startKernel) initKernel()
     // 初始化（含可能的自动下载）尚未完成时先返回缓存，避免 UI 轮询被拖住
-    const k = kernel || await Promise.race([kernelInit.catch(() => null), new Promise((resolve) => { const t = setTimeout(() => resolve(null), 1500); t.unref?.() })])
+    const k = kernel || (startKernel
+      ? await Promise.race([kernelInit.catch(() => null), new Promise((resolve) => { const t = setTimeout(() => resolve(null), 1500); t.unref?.() })])
+      : null)
     if (!k || (!k.ready && !k.child)) return [...state.tasks.values()]
     const list = await k.list()
     // 拿不到列表（超时 / 内核忙 / 回执异常）时保留缓存：不能把「没拿到」当成「任务为空」把界面清空
@@ -739,6 +778,7 @@ export function apply(ctx, config = {}) {
       seen.add(t.id)
     }
     for (const id of [...state.tasks.keys()]) if (!seen.has(id)) state.tasks.delete(id)
+    await persistTaskCache()
     return [...state.tasks.values()]
   }
 
@@ -1390,7 +1430,8 @@ export function apply(ctx, config = {}) {
             return
           }
           try {
-            await refresh()
+            // 轮询绝不拉起内核：未启动时返回上次落盘的任务快照，插件启动不再被 UI 轮询拖慢
+            await refresh({ startKernel: false })
             const all = visibleSnapshotsSorted(0)
             const tasks = all.slice(0, 30)
             sendJson(res, 200, { ok: true, tasks, summary: summaryOf(all), serverTime: Date.now(), ...(state.listError ? { listError: state.listError } : {}) })

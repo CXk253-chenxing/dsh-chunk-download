@@ -342,6 +342,69 @@ test('取消/重试：deleteFile=false 保留 .part；默认删除 .part 后重�
   }
 })
 
+test('启动：apply 与 /tasks 轮询都不会启动内核（启动卡顿回归）', async () => {
+  const root = await makeTempDir()
+  const marker = path.join(root, 'kernel-invoked')
+  const bin = path.join(root, 'fake-kernel')
+  await fsp.writeFile(bin, `#!/bin/sh\necho "$1" >> "${marker}"\nif [ "$1" = "version" ]; then echo "tts-kernel 0.6.0"; exit 0; fi\ncat >/dev/null\n`, { mode: 0o755 })
+  const { ctx, routes, dispose } = createFakeContext()
+  apply(ctx, {
+    dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), kernel: bin, notifyOnComplete: false,
+  })
+  try {
+    const tasksHandler = routes.get('/chunk-download/tasks')
+    const res = makeMockResponse()
+    await tasksHandler({ method: 'GET', headers: { host: '127.0.0.1:36969' } }, res.res)
+    await res.wait()
+    assert.equal(res.res.status, 200)
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await assert.rejects(fsp.access(marker), 'apply 与 UI 轮询不应触发内核 version/serve 启动')
+  } finally {
+    await dispose()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('启动：内核未运行时 /tasks 返回落盘任务缓存（不启动内核）', async () => {
+  const payload = makePayload(64 * 1024)
+  const server = await startFileServer({ payload })
+  const root = await makeTempDir()
+  const stateDir = path.join(root, 'state')
+  const outDir = path.join(root, 'out')
+  const first = createFakeContext()
+  apply(first.ctx, { dir: outDir, stateDir, connections: 2, notifyOnComplete: false })
+  const download = first.tools.get('chunk_download')
+  try {
+    const started = await download.execute({ url: server.url, filename: 'cache.bin', waitMs: 30000 })
+    assert.equal(started.task.status, 'completed')
+    await first.dispose()
+    // 新进程：用一个“一旦启动就留痕”的假内核，确认轮询只读缓存、不启动它
+    const marker = path.join(root, 'kernel-invoked')
+    const bin = path.join(root, 'fake-kernel')
+    await fsp.writeFile(bin, `#!/bin/sh\necho "$1" >> "${marker}"\nif [ "$1" = "version" ]; then echo "tts-kernel 0.6.0"; exit 0; fi\ncat >/dev/null\n`, { mode: 0o755 })
+    const second = createFakeContext()
+    apply(second.ctx, {
+      dir: outDir, stateDir, kernel: bin, notifyOnComplete: false,
+    })
+    try {
+      const tasksHandler = second.routes.get('/chunk-download/tasks')
+      const res = makeMockResponse()
+      await tasksHandler({ method: 'GET', headers: { host: '127.0.0.1:36969' } }, res.res)
+      await res.wait()
+      assert.equal(res.res.status, 200)
+      const body = JSON.parse(res.res.body)
+      assert.ok(body.tasks.some((t) => t.id === started.task.id), '应能显示上次落盘的任务')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await assert.rejects(fsp.access(marker), '轮询缓存不应启动内核')
+    } finally {
+      await second.dispose()
+    }
+  } finally {
+    await server.close()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
 test('卸载/更新竞态：内核仍在下载时 dispose，不能再启动内核子进程', async () => {
   const root = await makeTempDir()
   const stateDir = path.join(root, 'state')
