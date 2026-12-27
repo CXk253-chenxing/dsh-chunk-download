@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: MIT
  * chunk-download —— DEEPSEEK_HARNESS 下载插件（宿主侧）。
  *
- * 0.5.0 起下载内核换成 Go 版 TTS Kernel（`tts-kernel`，源码 /root/tts-kernel，多协议：
+ * 0.5.0 起下载内核换成 Go 版 TTS Kernel（`tts-kernel`，多协议：
  * HTTP/HTTPS、FTP/FTPS、SFTP、Metalink、HLS、DASH、BitTorrent、ED2K），
  * 通过 NDJSON（`tts-kernel serve`）驱动。浏览器半身 client.js 未变：
  * 工具栏进度条、会话标题栏胶囊、侧边栏入口、浮动面板。
@@ -105,6 +105,8 @@ function resolveOptions(config = {}) {
     exportToPhone: config.exportToPhone === true,
     autoResume: config.autoResume !== false && config.resume !== false,
     notifyOnComplete: config.notifyOnComplete !== false,
+    // 首次需要内核时若从 GitHub 下载，下载完成后发设备通知（默认开）
+    notifyOnKernelDownload: config.notifyOnKernelDownload !== false,
     promptSection: config.promptSection !== false,
     bridgeUrl: str('bridgeUrl', 'http://127.0.0.1:3091'),
     bridgeHeadersFile: str('bridgeHeadersFile', '/root/.dsh/.bridge_headers'),
@@ -482,6 +484,12 @@ export function apply(ctx, config = {}) {
         kernelSource = ensured.source
         kernelError = ensured.error || ''
         log('info', `内核准备完成：来源 ${kernelSource || '未知'}${ensured.version ? ' v' + ensured.version : ''}，耗时 ${Date.now() - initStarted}ms${kernelError ? '（' + kernelError + '）' : ''}`)
+        // 首次需要内核时从 GitHub 下载：下载并缓存完成后通知用户
+        if (!disposed && kernelSource === 'download' && kernelBinary) {
+          let bytes = 0
+          try { bytes = (await fsp.stat(kernelBinary)).size } catch { /* 大小只用于通知文案 */ }
+          await notifyKernelDownload(ensured.version, bytes)
+        }
       } catch (error) {
         if (!disposed) kernelError = String(error?.message ?? error)
         log('warn', `内核准备失败（耗时 ${Date.now() - initStarted}ms）：${kernelError}`)
@@ -556,6 +564,16 @@ export function apply(ctx, config = {}) {
       return { ok: res.ok, text }
     } catch (error) {
       return { ok: false, error: error?.message ?? String(error) }
+    }
+  }
+
+  async function notifyKernelDownload(version, bytes) {
+    if (options.notifyOnKernelDownload === false) return
+    try {
+      const text = `TTS Kernel${version ? ' v' + version : ''} 已下载并缓存${bytes ? ' · ' + fmtMB(bytes) : ''}，后续下载将直接使用`
+      await bridgeCall(`/app/notify?title=${encodeURIComponent('内核下载完成')}&text=${encodeURIComponent(text)}`)
+    } catch (error) {
+      log('warn', `发送内核下载通知失败：${error?.message ?? error}`)
     }
   }
 

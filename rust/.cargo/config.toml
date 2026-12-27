@@ -5,3 +5,7 @@ rustflags = ["--cfg", "aes_armv8"]
 
 [target.aarch64-linux-android]
 rustflags = ["--cfg", "aes_armv8"]
+
+# macOS arm64 同样启用 ARMv8 AES 硬件指令（aes crate 在 macOS 上运行时检测）
+[target.aarch64-apple-darwin]
+rustflags = ["--cfg", "aes_armv8"]

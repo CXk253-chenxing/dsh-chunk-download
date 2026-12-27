@@ -16,6 +16,11 @@
 - **界面**：工具栏进度条 + 完成提示、会话标题栏进度胶囊、侧边栏入口、任务面板（暂停/继续/重试/取消/导出/清理已完成/全局限速）；多任务显示总进度；`export` 可把文件送到手机 `Download/DeepSeekHarness`。
 - **运行时开关**：`tts-kernel config` 与 MCP `config` 支持 `get/set/unset/toggle/reset`，覆盖 `allowPrivateNetwork`、`allowHTML`、`maxConcurrent`、`globalRate`、`hostLimit`、`connections`、`minSegmentSize`、`httpMode`、`muxMode`、`proxy`、`autoProxy`、`resolver`、`jsRuntime`、`githubMirrorAuto`、`verifyResume`、`fsync`、`autoExtract`、`autoClassify`、`autoSeed`、`btUpload`、`ftpsInsecure`、`autoMirror`、`githubMirror`、`category`。
 
+## 内核获取
+
+- 常规包不内置 Go 内核：首次需要内核时先检查本地缓存（`<stateDir>/bin/<platform>/tts-kernel`，默认 `~/.dsh/chunk-download/bin/<platform>/tts-kernel`）；缓存缺失或不兼容时按 `kernelVersion` 从 [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases) 下载、校验 `SHA256SUMS` 后缓存使用，并在下载完成后通过设备桥通知用户（`notifyOnKernelDownload`，默认开启）。
+- 可用 `kernel` / `TTS_KERNEL` / `kernelDownloadBase` 覆盖；全平台离线包自带各平台内核，无需下载。
+
 ## 工具
 
 | 工具 | 作用 |
@@ -99,7 +104,7 @@ cd tts-kernel && go vet ./... && go test -count=1 ./...
 
 ## 附件
 
-- `dsh-chunk-download-0.6.0.tgz` — 常规包（内置 `linux-arm64` 与 `android-arm64` 内核/Rust 工具）
+- `dsh-chunk-download-0.6.0.tgz` — 常规包（不内置内核；内置 `linux-arm64` 与 `android-arm64` Rust 工具；首次需要内核时按需下载）
 - `dsh-chunk-download-0.6.0-full.tar.gz` — 全平台离线包（全部平台内核 + `linux-arm64` / `linux-x64` / `android-arm64` Rust 工具）
 - `SHA256SUMS` — 上述附件的 SHA-256
 

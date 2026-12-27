@@ -7,9 +7,18 @@ import zlib from 'node:zlib'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { apply } from '../index.js'
-import { platformKey } from '../lib/kernel.js'
+import { platformKey, kernelCachePath } from '../lib/kernel.js'
 
-const BIN = process.env.TTS_KERNEL || path.resolve(path.dirname(fileURLToPath(import.meta.url)), `../bin/${platformKey()}/tts-kernel`)
+// 内核来源：TTS_KERNEL → 离线包内置 bin/<platform>/tts-kernel → 自动下载缓存
+const BIN = [
+  process.env.TTS_KERNEL,
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), `../bin/${platformKey()}/tts-kernel`),
+  kernelCachePath(),
+].filter((p) => typeof p === 'string' && p && fs.existsSync(p))[0] || ''
+if (!BIN) {
+  console.error('找不到内核二进制：请设置 TTS_KERNEL=/path/to/tts-kernel（或先用插件触发一次内核自动下载）')
+  process.exit(1)
+}
 const results = []
 function check(name, cond, detail = '') {
   results.push({ name, ok: !!cond, detail })

@@ -5,7 +5,7 @@
     - id: chunk-download
       name: 'dsh-chunk-download'
       config:
-        # 内核二进制（留空则自动找 bin/<os>-<arch>/tts-kernel → /root/tts-kernel/tts-kernel）
+        # 内核二进制（留空 = 自动找缓存/离线包 bin/<os>-<arch>/tts-kernel；没有则从 GitHub Release 下载）
         kernel: ''
         # 自动下载 Go 内核的基地址（默认内核仓库 releases/latest/download）；留空用默认
         kernelDownloadBase: ''
@@ -45,6 +45,8 @@
         autoResume: true
         # 下载完成后发手机通知（走 3091 设备桥；没有桥自动跳过）
         notifyOnComplete: true
+        # 首次需要内核时从 GitHub 下载，下载完成后发手机通知（默认开）
+        notifyOnKernelDownload: true
         # 自动镜像前缀（autoMirror 用），如 ['https://gh-proxy.com/']
         mirrorPrefixes: []
         # 境外域名后缀（autoProxy 时走代理），空 = 内核内置默认
@@ -60,7 +62,7 @@
         resolverPath: ''
         resolverScript: ''
         resolverCommand: ''
-        # DASH 音视频合并：''/auto（内置纯 Go 优先，失败回退 ffmpeg）| purego | ffmpeg | none
+        # DASH 音视频合并：''/auto（按输入大小自动选择纯 Go/Rust 流式，失败回退，最后 ffmpeg）| purego | ffmpeg | none
         muxMode: ''
         # GitHub 下载镜像前缀（如 https://gh-proxy.com/）；githubMirrorAuto=true 自动附带内置镜像
         githubMirror: ''

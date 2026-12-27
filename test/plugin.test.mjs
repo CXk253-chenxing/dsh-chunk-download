@@ -14,6 +14,7 @@ import zlib from 'node:zlib'
 import { createHash } from 'node:crypto'
 
 import { apply, name as pluginName, inject } from '../index.js'
+import { kernelAssetName, kernelCachePath } from '../lib/kernel.js'
 import { makePayload, makeTempDir, startFileServer } from './helpers.mjs'
 
 const sha256 = (buffer) => createHash('sha256').update(buffer).digest('hex')
@@ -1245,5 +1246,98 @@ test('设备桥：完成通知 + export 自动导出 + 手动导出', async () =
     await dispose()
     await server.close()
     await new Promise((resolve) => bridge.close(resolve))
+  }
+})
+
+
+test('内核按需下载：无缓存时从 Release 下载并通知；之后复用缓存不重复下载', async (t) => {
+  if (process.platform === 'win32') return t.skip('需要可执行的 shebang 脚本')
+  const asset = kernelAssetName()
+  const script = `#!/usr/bin/env node
+const args = process.argv.slice(2)
+if (args[0] === 'version') { console.log('tts-kernel 0.6.0'); process.exit(0) }
+let buf = ''
+process.stdin.on('data', (d) => {
+  buf += d
+  let i
+  while ((i = buf.indexOf('\\n')) >= 0) {
+    const line = buf.slice(0, i); buf = buf.slice(i + 1)
+    if (!line.trim()) continue
+    const req = JSON.parse(line)
+    const rid = req.rid ? { rid: req.rid } : {}
+    if (req.op === 'version') console.log(JSON.stringify({ ev: 'version', version: '0.6.0', api: 2, protocol: 'ndjson', minPlugin: '0.6.0', ...rid }))
+    else if (req.op === 'list') console.log(JSON.stringify({ ev: 'list', tasks: [], ...rid }))
+    else if (req.op === 'shutdown') { console.log(JSON.stringify({ ev: 'ok', op: 'shutdown', ...rid })); process.exit(0) }
+    else console.log(JSON.stringify({ ev: 'ok', op: req.op, ...rid }))
+  }
+})
+/*${'x'.repeat(1024 * 1024 + 64)}*/`
+  const payload = Buffer.from(script)
+  const sum = sha256(payload)
+  let downloads = 0
+  const server = http.createServer((req, res) => {
+    if (req.url.endsWith('/SHA256SUMS')) { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(`${sum}  ${asset}\n`); return }
+    if (req.url.endsWith(`/${asset}`)) { downloads += 1; res.writeHead(200); res.end(payload); return }
+    res.writeHead(404); res.end()
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const calls = []
+  const bridge = http.createServer((req, res) => {
+    calls.push(req.url)
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ ok: true }))
+  })
+  await new Promise((resolve) => bridge.listen(0, '127.0.0.1', resolve))
+  const bridgeUrl = `http://127.0.0.1:${bridge.address().port}`
+  const root = await makeTempDir()
+  const stateDir = path.join(root, 'state')
+  const oldTts = process.env.TTS_KERNEL
+  const oldDsh = process.env.DSH_DL_KERNEL
+  delete process.env.TTS_KERNEL
+  delete process.env.DSH_DL_KERNEL
+  const first = createFakeContext()
+  try {
+    apply(first.ctx, {
+      dir: path.join(root, 'out'), stateDir, connections: 2,
+      kernelDownloadBase: base, bridgeUrl, notifyOnComplete: false, notifyOnKernelDownload: true,
+    })
+    const status = first.tools.get('chunk_download_status')
+    const res = await status.execute({})
+    assert.equal(res.ok, true)
+    const cached = kernelCachePath(stateDir)
+    assert.ok(await fsp.stat(cached).then((st) => st.size > 1024 * 1024), '下载的内核应缓存到 stateDir/bin/<platform>/tts-kernel')
+    assert.equal(downloads, 1)
+    const deadline = Date.now() + 4000
+    while (Date.now() < deadline && !calls.some((u) => u.startsWith('/app/notify?title='))) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    assert.ok(calls.some((u) => u.startsWith('/app/notify?title=')), `内核下载完成后应通知用户：${calls}`)
+    assert.ok(decodeURIComponent(calls.find((u) => u.startsWith('/app/notify?title='))).includes('内核下载完成'), '通知标题应为内核下载完成')
+    await first.dispose()
+
+    // 第二次：缓存已存在 → 不再下载、不再通知
+    const before = calls.length
+    const second = createFakeContext()
+    apply(second.ctx, {
+      dir: path.join(root, 'out'), stateDir, connections: 2,
+      kernelDownloadBase: 'http://127.0.0.1:1', bridgeUrl, notifyOnComplete: false, notifyOnKernelDownload: true,
+    })
+    try {
+      const res2 = await second.tools.get('chunk_download_status').execute({})
+      assert.equal(res2.ok, true)
+      assert.equal(downloads, 1, '有缓存时不应重复下载')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      assert.equal(calls.length, before, '复用缓存时不应再发内核下载通知')
+    } finally {
+      await second.dispose()
+    }
+  } finally {
+    if (oldTts === undefined) delete process.env.TTS_KERNEL; else process.env.TTS_KERNEL = oldTts
+    if (oldDsh === undefined) delete process.env.DSH_DL_KERNEL; else process.env.DSH_DL_KERNEL = oldDsh
+    await first.dispose()
+    await new Promise((resolve) => server.close(resolve))
+    await new Promise((resolve) => bridge.close(resolve))
+    await fsp.rm(root, { recursive: true, force: true })
   }
 })

@@ -83,7 +83,7 @@
 | `win32-x64` / `win32-x86` | `tts-kernel-windows-amd64.exe` / `tts-kernel-windows-386.exe` |
 | `android-arm64` | `tts-kernel-android-arm64` |
 
-插件内置 `bin/<platform>/tts-kernel` 与 `bin/<platform>/dsh-dl-rs`；Rust 工具当前支持 `linux-arm64`、`linux-x64`、`android-arm64`。常规 npm 包只内置 `linux-arm64` 与 `android-arm64`；全平台离线包（`-full.tar.gz`）包含全部平台内核与上述 Rust 工具。
+常规 npm 包**不再内置 Go 内核**：`bin/` 里只有 Rust 工具 `bin/<platform>/dsh-dl-rs`（当前支持 `linux-arm64`、`linux-x64`、`android-arm64`）。内核来源顺序：`kernel` / `TTS_KERNEL` → 离线包内置 `bin/<platform>/tts-kernel`（仅 `-full.tar.gz`）→ 缓存 `<stateDir>/bin/<platform>/tts-kernel` → 从 GitHub Release 下载（校验 `SHA256SUMS`）并缓存；下载完成后由插件通过设备桥通知（`notifyOnKernelDownload`）。全平台离线包包含全部平台内核与上述 Rust 工具。
 
 ## 3. 第 1 层：Rust 工具（`dsh-dl-rs`）
 
@@ -115,11 +115,90 @@ cargo build --release --target x86_64-unknown-linux-gnu
 # 产物：rust/target/x86_64-unknown-linux-gnu/release/dsh-dl-rs
 ```
 
+### 3.1 工具链与平台要求
+
+| 目标 | 平台键 / 输出 | Rust target | 需要的 C 工具链 |
+| --- | --- | --- | --- |
+| macOS arm64 | `bin/darwin-arm64/dsh-dl-rs` | `aarch64-apple-darwin` | Xcode Command Line Tools（macOS 主机）或 osxcross（Linux 交叉） |
+| macOS x86_64 | `bin/darwin-x64/dsh-dl-rs` | `x86_64-apple-darwin` | 同上 |
+| Windows x64 | `bin/win32-x64/dsh-dl-rs.exe` | `x86_64-pc-windows-gnu`（或 `-msvc`） | `x86_64-w64-mingw32-gcc`（GNU）或 MSVC Build Tools（仅 Windows 主机） |
+| Windows x86 | `bin/win32-x86/dsh-dl-rs.exe` | `i686-pc-windows-gnu`（或 `-msvc`） | `i686-w64-mingw32-gcc`（GNU）或 MSVC Build Tools |
+| Linux arm64 | `bin/linux-arm64/dsh-dl-rs` | `aarch64-unknown-linux-gnu` | 原生 gcc/clang |
+| Linux x64 | `bin/linux-x64/dsh-dl-rs` | `x86_64-unknown-linux-gnu` | `x86_64-linux-gnu-gcc`（arm64 主机交叉时需要） |
+| Android arm64 | `bin/android-arm64/dsh-dl-rs` | `aarch64-linux-android` | Android NDK clang（API 24） |
+
+- Rust：stable 工具链（edition 2021）；先 `rustup target add <target>`。
+- `reqwest` 使用 `rustls`，**不需要系统 OpenSSL / pkg-config**；但 `rustls` 的 `ring` 含 C 代码，交叉编译必须有目标 C 编译器。
+- `sha2-asm` 只在 `cfg(all(target_arch = "aarch64", not(target_os = "windows")))` 启用（Windows / 32 位 ARM 是 `compile_error!`）；x86_64 用 `sha2` 自带 SHA-NI 运行时检测。
+- `rust/.cargo/config.toml` 为 `aarch64-unknown-linux-gnu` / `aarch64-linux-android` / `aarch64-apple-darwin` 设置 `--cfg aes_armv8`；其他目标不要照搬。
+- 设置 `RUSTFLAGS` 会覆盖 `.cargo/config.toml` 的 `rustflags`，注意别把 `--cfg aes_armv8` 弄丢。
+
+### 3.2 macOS 交叉编译（`darwin-arm64` / `darwin-x64`）
+
+在 macOS 主机上（最简单，两个 target 互跨均可）：
+
+```bash
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+cd rust
+cargo build --release --target aarch64-apple-darwin
+cargo build --release --target x86_64-apple-darwin
+mkdir -p ../bin/darwin-arm64 ../bin/darwin-x64
+cp target/aarch64-apple-darwin/release/dsh-dl-rs ../bin/darwin-arm64/dsh-dl-rs
+cp target/x86_64-apple-darwin/release/dsh-dl-rs ../bin/darwin-x64/dsh-dl-rs
+file ../bin/darwin-arm64/dsh-dl-rs ../bin/darwin-x64/dsh-dl-rs   # 应为 Mach-O arm64 / x86_64
+```
+
+在 Linux 主机上用 osxcross（需要自备 macOS SDK，受 Apple 许可约束）：
+
+```bash
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+# 假设 osxcross 的 clang 包装器在 PATH：o64-clang（x86_64）/ oa64-clang（arm64）
+CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER=o64-clang \
+CC_x86_64_apple_darwin=o64-clang \
+AR_x86_64_apple_darwin=ar \
+cargo build --release --target x86_64-apple-darwin
+CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=oa64-clang \
+CC_aarch64_apple_darwin=oa64-clang \
+AR_aarch64_apple_darwin=ar \
+cargo build --release --target aarch64-apple-darwin
+```
+
+### 3.3 Windows 交叉编译（`win32-x64` / `win32-x86`）
+
+在 Linux 主机上用 mingw-w64（GNU 目标，推荐）：
+
+```bash
+# Debian/Ubuntu：gcc-mingw-w64-x86-64 gcc-mingw-w64-i686（或 mingw-w64）
+rustup target add x86_64-pc-windows-gnu i686-pc-windows-gnu
+CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc \
+AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar \
+cargo build --release --target x86_64-pc-windows-gnu
+CARGO_TARGET_I686_PC_WINDOWS_GNU_LINKER=i686-w64-mingw32-gcc \
+CC_i686_pc_windows_gnu=i686-w64-mingw32-gcc \
+AR_i686_pc_windows_gnu=i686-w64-mingw32-ar \
+cargo build --release --target i686-pc-windows-gnu
+mkdir -p ../bin/win32-x64 ../bin/win32-x86
+cp target/x86_64-pc-windows-gnu/release/dsh-dl-rs.exe ../bin/win32-x64/dsh-dl-rs.exe
+cp target/i686-pc-windows-gnu/release/dsh-dl-rs.exe ../bin/win32-x86/dsh-dl-rs.exe
+file ../bin/win32-x64/dsh-dl-rs.exe ../bin/win32-x86/dsh-dl-rs.exe   # 应为 PE32+ / PE32
+```
+
+在 Windows 主机上（MSVC 目标，需要 VS Build Tools）：
+
+```bash
+rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc
+cargo build --release --target x86_64-pc-windows-msvc
+cargo build --release --target i686-pc-windows-msvc
+```
+
 构建要点：
 
 - `Cargo.toml` 的 `opt-level = 3`、`lto = true`、`strip = true`。
-- `sha2` 的 `asm` 特性只在 `cfg(all(target_arch = "aarch64", not(target_os = "windows")))` 启用：`sha2-asm` 对 Windows / 32 位 ARM 是 `compile_error!`；x86_64 使用 `sha2` 自带的 SHA-NI 运行时检测。
-- `rust/.cargo/config.toml` 为 `aarch64-unknown-linux-gnu` / `aarch64-linux-android` 设置 `--cfg aes_armv8`；其他目标不要照搬。
+- `probe` 的请求头通过 stdin（`--header-stdin`）传入，避免 Cookie / Authorization 出现在进程 argv。
+- `decrypt` 的密钥/IV 通过 `TTS_HLS_KEY` / `TTS_HLS_IV` 环境变量传入；输入 `-` 表示 stdin。
+- `mux` 使用 `mp4` / `bytes` crate 做 DASH fMP4 流式合并；`decrypt` 使用 `aes` crate 做 HLS AES-128-CBC 流式分块解密。
+- `rust/target/` 是构建缓存，不提交、不进 npm 包；交叉构建可加 `--target-dir` 指到仓库外。
 - `probe` 的请求头通过 stdin（`--header-stdin`）传入，避免 Cookie / Authorization 出现在进程 argv。
 - `decrypt` 的密钥/IV 通过 `TTS_HLS_KEY` / `TTS_HLS_IV` 环境变量传入；输入 `-` 表示 stdin。
 - `mux` 使用 `mp4` / `bytes` crate 做 DASH fMP4 流式合并；`decrypt` 使用 `aes` crate 做 HLS AES-128-CBC 流式分块解密。
@@ -159,11 +238,12 @@ Android（必须 CGO / bionic DNS；需要 Android NDK）：
 
 ## 5. 第 3 层：插件内置二进制
 
-- 内核：`bin/linux-arm64/tts-kernel`、`bin/android-arm64/tts-kernel`（常规包）；其他平台放全平台包。
-- Rust：`bin/linux-arm64/dsh-dl-rs`、`bin/android-arm64/dsh-dl-rs`（常规包）；`bin/linux-x64/dsh-dl-rs`（全平台包）。
-- **改了内核或 Rust 源码，必须重建对应平台二进制**；只改 JS 不需要重建二进制。
+- 常规 npm 包**不内置内核**，只带 Rust 工具：`bin/linux-arm64/dsh-dl-rs`、`bin/android-arm64/dsh-dl-rs`；`bin/linux-x64/dsh-dl-rs` 用于全平台包。
+- 全平台离线包（`-full.tar.gz`）在常规包基础上补齐各平台内核 `bin/<platform>/tts-kernel`（见 [6](#6-第-4-层插件本体与打包)）。
+- **改了 Rust 源码，必须重建对应平台二进制**；只改 JS 不需要重建二进制。
+- 内核不随常规包发布：改了内核要按 [4](#4-第-2-层go-内核tts-kernel) 重建并发布到内核 Release（含 `SHA256SUMS`），插件首次需要时会自动下载。
 - 建议从干净提交构建发布用二进制，避免构建元数据带 `vcs.modified=true`；发布前核对 `tts-kernel version` 与 `DEFAULT_KERNEL_VERSION`。
-- 插件在运行时优先使用 `bin/<platform>/`，缺失时再按缓存/Release 下载（内核）。Rust 工具没有自动下载，需要随包或显式 `DSH_DL_RUST_TOOL`。
+- 插件运行时内核查找顺序：`kernel` / `TTS_KERNEL` → 离线包 `bin/<platform>/tts-kernel` → 缓存 → Release 下载；Rust 工具没有自动下载，需要随包或显式 `DSH_DL_RUST_TOOL`。
 
 ## 6. 第 4 层：插件本体与打包
 
@@ -173,13 +253,13 @@ npm test               # node --test test/plugin.test.mjs test/kernel.test.mjs t
 npm run pack:plugin    # 生成 dsh-chunk-download-<version>.tgz
 ```
 
-常规包由 `package.json` 的 `files` 白名单控制（`index.js`、`client.js`、`lib/*.js`、`locale`、`icon.svg`、`cordis.patch.yml`、`README*`、`CHANGELOG.md`、`LICENSE`、`docs/*.md`、`docs/*.yml`、`assets/*.svg`、`bin`、`rust/src`、`rust/Cargo.toml`、`rust/Cargo.lock`、`rust/.cargo/config.toml`）。`rust/target`、`node_modules`、`dist/`、`docs/local/`、`*.tgz` 不应进包。
+常规包由 `package.json` 的 `files` 白名单控制（`index.js`、`client.js`、`lib/*.js`、`locale`、`icon.svg`、`cordis.patch.yml`、`README*`、`CHANGELOG.md`、`LICENSE`、`docs/*.md`、`docs/*.yml`、`assets/*.svg`、`bin`、`rust/src`、`rust/Cargo.toml`、`rust/Cargo.lock`、`rust/.cargo/config.toml`）。常规包里的 `bin/` 只含 Rust 工具，不含内核。`rust/target`、`node_modules`、`dist/`、`docs/local/`、`*.tgz` 不应进包。
 
 全平台离线包（发布时上传为 `-full.tar.gz`）：
 
 1. 按 [3](#3-第-1-层rust-工具dsh-dl-rs) / [4](#4-第-2-层go-内核tts-kernel) 构建各平台内核与 Rust 工具；
 2. `npm pack` 生成常规包并解压到临时目录；
-3. 在解压出的 `package/bin/<platform>/` 中补齐 `linux-x64`、`linux-x86`、`darwin-arm64`、`darwin-x64`、`win32-x64`、`win32-x86` 内核与 `linux-x64` Rust 工具；
+3. 在解压出的 `package/bin/<platform>/` 中补齐各平台内核 `tts-kernel`（`linux-arm64`、`linux-x64`、`linux-x86`、`darwin-arm64`、`darwin-x64`、`win32-x64`、`win32-x86`、`android-arm64`）与 `linux-x64` 等 Rust 工具；
 4. 重新 `tar czf dsh-chunk-download-<version>-full.tar.gz package`，核对 `package/bin` 清单与 `npm pack --dry-run`。
 
 ## 7. 接口层
@@ -242,17 +322,19 @@ npm run pack:plugin    # 生成 dsh-chunk-download-<version>.tgz
 16. **Android 内核必须 CGO**：Android 没有 `/etc/resolv.conf`，纯 Go 解析器无法解析域名；CGO 使用 bionic `getaddrinfo`。构建脚本会加 `-checklinkname=0`（`anacrolix/torrent` 的 `anet` 使用 `//go:linkname`）。
 17. **BT 测试 seeder**：测试用 seeder 必须 `ListenPort=0`（默认 42069 易冲突），并等分片 `Marking=false` 再关 client，否则落盘竞态。
 18. **Windows 路径**：`new URL(import.meta.url).pathname` 在 Windows 上带前导斜杠，用 `fileURLToPath(import.meta.url)`。
-19. **常规包与全平台包**：常规 npm 包只放 `linux-arm64` + `android-arm64`；其他平台放 `-full.tar.gz`。不要为了全平台把 `bin/` 塞满常规包，否则包体积大幅膨胀；`dist/`、`rust/target`、`docs/local/` 不进包。
+19. **常规包与全平台包**：常规 npm 包不再内置内核（只带 Rust 工具）；全平台内核与 `linux-x64` Rust 工具放 `-full.tar.gz`。不要为了全平台把 `bin/` 塞满常规包，否则包体积大幅膨胀；`dist/`、`rust/target`、`docs/local/` 不进包。
 20. **x64 Rust 交叉构建**：需要目标 libc 头文件和链接器（如 `gcc-x86-64-linux-gnu` + `libc6-dev-amd64-cross`）；在 x86_64 主机上原生构建最简单。
+21. **内核按需下载与通知**：常规包没有内核时，首次需要内核会先查缓存（`<stateDir>/bin/<platform>/tts-kernel`），没有才从 Release 下载并校验 `SHA256SUMS`；下载完成后通过设备桥 `/app/notify` 通知（`notifyOnKernelDownload`，默认开）。`source` 为 `download` 才通知，缓存/离线包/显式路径不通知。
+22. **测试需要内核**：常规包不再内置内核，`npm test` / `security-attack.mjs` 需要 `TTS_KERNEL=/path/to/tts-kernel`（或已有内核缓存 / 可访问对应 Release）；CI 已下载内核并导出 `TTS_KERNEL`。`test/plugin.test.mjs` 的「内核按需下载」用例会临时清空 `TTS_KERNEL`/`DSH_DL_KERNEL` 并恢复。
 
 ## 9. 测试与验收
 
 ```bash
-# 插件
+# 插件（需要内核二进制：TTS_KERNEL 指向 tts-kernel，或已有内核缓存）
 npm run check
-npm test
-node scripts/security-attack.mjs
-node bench/speedup.mjs 4
+TTS_KERNEL=/path/to/tts-kernel npm test
+TTS_KERNEL=/path/to/tts-kernel node scripts/security-attack.mjs
+TTS_KERNEL=/path/to/tts-kernel node bench/speedup.mjs 4
 
 # Rust
 cd rust && cargo test --release && cargo clippy --release
@@ -262,6 +344,7 @@ cd tts-kernel && gofmt -l . && go vet ./... && go test -count=1 ./...
 ```
 
 - `npm test` 覆盖插件工具、内核客户端、客户端逻辑与 UI 渲染；未安装 React 时 UI 渲染用例会跳过。
+- 插件包不再内置内核，测试和脚本需要可用的内核：`TTS_KERNEL` 环境变量、已缓存的内核或能下载到的 Release 均可。
 - `security-attack.mjs` 是安全回归脚本，覆盖路径/符号链接/白名单/请求头/协议防呆等 24 项。
 - 内核测试包含各协议与 NDJSON/aria2 e2e；ED2K 真实网络用例需要 `DSH_E2E_ED2K_LINK`，未设置时跳过。
 - 基准脚本结果取决于服务端限速与网络；瞬时进度条数值不能当吞吐，使用脚本的端到端耗时口径。
