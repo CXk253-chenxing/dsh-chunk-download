@@ -42,7 +42,7 @@
 - **aria2 JSON-RPC**：`tts-kernel rpc` 独立进程，或通过 `chunk_download_rpc` / MCP `rpc` / NDJSON `rpc-start` 在运行中启停；默认 `127.0.0.1:6800/jsonrpc`，支持 `addUri`/`addTorrent`/`addMetalink`/`tellStatus`/`tellActive`/`tellWaiting`/`tellStopped`/`pause`/`unpause`/`remove`/`getGlobalStat`/`changeGlobalOption`/`system.multicall` 等；非回环监听强制要求 `secret`，回执只回 `secretSet`。
 - **Web 路由**：`/chunk-download/tasks`、`/chunk-download/control`、`/chunk-download/ui-log`（同源/回环校验，可选 `webToken`）。
 - **CLI（内核）**：`fetch | serve | rpc | mcp | detect | resolve | protocols | extensions | config | version`。
-- **平台**：`linux-arm64 / linux-x64 / linux-x86(386)`、`darwin-arm64 / darwin-x64`、`win32-x64 / win32-x86(386)`、`android-arm64`；Rust 工具为 `linux-arm64 / linux-x64 / android-arm64`。
+- **平台**：`linux-arm64 / linux-x64 / linux-x86(386)`、`darwin-arm64 / darwin-x64`、`win32-x64 / win32-x86(386)`、`android-arm64`；Rust 工具预编译：`linux-arm64 / linux-x64 / android-arm64 / win32-x64 / win32-x86`（macOS 暂无预编译，可按 `docs/BUILDING.md` 自建；无 Rust 工具时 `probe` 回退 Go `detect`、`verify` 不可用、DASH 合并回退纯 Go/ffmpeg）。
 
 ## 测速
 
@@ -105,7 +105,7 @@ cd tts-kernel && go vet ./... && go test -count=1 ./...
 ## 附件
 
 - `dsh-chunk-download-0.6.0.tgz` — 常规包（不内置内核；内置 `linux-arm64` / `android-arm64` / `win32-x64` / `win32-x86` Rust 工具；首次需要内核时按需下载）
-- `dsh-chunk-download-0.6.0-full.tar.gz` — 全平台离线包（全部平台内核 + `linux-arm64` / `linux-x64` / `android-arm64` Rust 工具）
+- `dsh-chunk-download-0.6.0-full.tar.gz` — 全平台离线包（全部平台内核 + `linux-arm64` / `linux-x64` / `android-arm64` / `win32-x64` / `win32-x86` Rust 工具）
 - `SHA256SUMS` — 上述附件的 SHA-256
 
 ## 许可

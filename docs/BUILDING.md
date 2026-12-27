@@ -83,7 +83,7 @@
 | `win32-x64` / `win32-x86` | `tts-kernel-windows-amd64.exe` / `tts-kernel-windows-386.exe` |
 | `android-arm64` | `tts-kernel-android-arm64` |
 
-常规 npm 包**不再内置 Go 内核**：`bin/` 里只有 Rust 工具 `bin/<platform>/dsh-dl-rs`（当前已构建 `linux-arm64`、`linux-x64`、`android-arm64`、`win32-x64`、`win32-x86`；`darwin-arm64` / `darwin-x64` 见 [3.2](#32-macos-交叉编译darwin-arm64--darwin-x64)）。内核来源顺序：`kernel` / `TTS_KERNEL` → 离线包内置 `bin/<platform>/tts-kernel`（仅 `-full.tar.gz`）→ 缓存 `<stateDir>/bin/<platform>/tts-kernel` → 从 GitHub Release 下载（校验 `SHA256SUMS`）并缓存；下载完成后由插件通过设备桥通知（`notifyOnKernelDownload`）。全平台离线包包含全部平台内核与上述 Rust 工具。
+常规 npm 包**不再内置 Go 内核**：`bin/` 里只有 Rust 工具 `bin/<platform>/dsh-dl-rs`（当前已构建 `linux-arm64`、`linux-x64`、`android-arm64`、`win32-x64`、`win32-x86`；`darwin-arm64` / `darwin-x64` 暂无预编译，留给社区按 [3.2](#32-macos-交叉编译darwin-arm64--darwin-x64) 自建）。内核来源顺序：`kernel` / `TTS_KERNEL` → 离线包内置 `bin/<platform>/tts-kernel`（仅 `-full.tar.gz`）→ 缓存 `<stateDir>/bin/<platform>/tts-kernel` → 从 GitHub Release 下载（校验 `SHA256SUMS`）并缓存；下载完成后由插件通过设备桥通知（`notifyOnKernelDownload`）。全平台离线包包含全部平台内核与上述 Rust 工具。
 
 ## 3. 第 1 层：Rust 工具（`dsh-dl-rs`）
 
@@ -127,13 +127,15 @@ cargo build --release --target x86_64-unknown-linux-gnu
 | Linux x64 | `bin/linux-x64/dsh-dl-rs` | `x86_64-unknown-linux-gnu` | `x86_64-linux-gnu-gcc`（arm64 主机交叉时需要） |
 | Android arm64 | `bin/android-arm64/dsh-dl-rs` | `aarch64-linux-android` | Android NDK clang（API 24） |
 
+> 已预编译：`linux-arm64`、`linux-x64`、`android-arm64`、`win32-x64`、`win32-x86`。macOS（`darwin-arm64` / `darwin-x64`）**暂无预编译**，按 [3.2](#32-macos-交叉编译darwin-arm64--darwin-x64) 自建即可。缺少 Rust 工具时插件仍可用：`probe` 回退 Go `detect`、`verify` 不可用、DASH 合并回退纯 Go/ffmpeg、HLS 解密仍用 Go。
+
 - Rust：stable 工具链（edition 2021）；先 `rustup target add <target>`。
 - `reqwest` 使用 `rustls`，**不需要系统 OpenSSL / pkg-config**；但 `rustls` 的 `ring` 含 C 代码，交叉编译必须有目标 C 编译器。
 - `sha2-asm` 只在 `cfg(all(target_arch = "aarch64", not(target_os = "windows")))` 启用（Windows / 32 位 ARM 是 `compile_error!`）；x86_64 用 `sha2` 自带 SHA-NI 运行时检测。
 - `rust/.cargo/config.toml` 为 `aarch64-unknown-linux-gnu` / `aarch64-linux-android` / `aarch64-apple-darwin` 设置 `--cfg aes_armv8`；其他目标不要照搬。
 - 设置 `RUSTFLAGS` 会覆盖 `.cargo/config.toml` 的 `rustflags`，注意别把 `--cfg aes_armv8` 弄丢。
 
-### 3.2 macOS 交叉编译（`darwin-arm64` / `darwin-x64`）
+### 3.2 macOS 交叉编译（`darwin-arm64` / `darwin-x64`，暂无预编译）
 
 在 macOS 主机上（最简单，两个 target 互跨均可）：
 
