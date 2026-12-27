@@ -22,8 +22,8 @@
 ## Features
 
 - **Protocols**: HTTP/HTTPS (auto-picks HTTP/1.1 or HTTP/2 by small-sample speed test), FTP/FTPS, SFTP,
-  Metalink (.meta4), HLS (VOD + live, AES-128 streamed download with adaptive decrypt: Go for small/medium segments, Rust for large ones, quality cap), DASH (SegmentTemplate/List/Base, `$Time$`,
-  audio+video merged by the streaming Rust muxer first, then pure-Go, then ffmpeg fallback), BitTorrent (.torrent/magnet, file selection, seeding), ED2K (server.met + KAD)
+  Metalink (.meta4), HLS (VOD + live, AES-128 streamed download with Go streaming decrypt, quality cap), DASH (SegmentTemplate/List/Base, `$Time$`,
+  audio+video merged by pure-Go for inputs < 8MiB and by the streaming Rust muxer for larger ones, ffmpeg as last fallback), BitTorrent (.torrent/magnet, file selection, seeding), ED2K (server.met + KAD)
 - **Parallel ranges + resume**: 16 connections by default (1–64), resume across restarts, optional per-segment SHA-256 check
 - **Mirrors**: `mirrors[]` sorted by measured latency with failover; `autoMirror` from configured prefixes; Metalink fallback
 - **Rate limit**: per task and global (HTTP family / HLS / DASH / BT), adjustable at runtime
@@ -40,13 +40,14 @@
 - **New in 0.6.0**:
   - **Resolver**: `resolver: auto|ytdlp|js|command|none` plus `resolverScript` / `resolverCommand` / `resolverPath`;
     parses video pages, playlists (`playlist`) and netdisk shares (`netdisk`); resolved URLs are still downloaded by the kernel
-  - **DASH A/V mux (Rust streaming first)**: `muxMode: auto|purego|ffmpeg|none`; `auto` prefers the bundled
-    `dsh-dl-rs mux` helper (keeps only sample metadata and copies one sample at a time — much lower peak memory than
-    parsing whole files), falls back to pure Go, then ffmpeg, then keeps separate tracks; `purego` stays pure Go
+  - **DASH A/V mux (picked by input size)**: `muxMode: auto|purego|ffmpeg|none`; `auto` picks pure Go for inputs
+    below 8MiB (no process spawn; measured ~2x faster at 0.5MB) and the bundled `dsh-dl-rs mux` helper for 8MiB and
+    above (keeps only sample metadata, peak memory stays ~3MB while pure Go adds ~70MB at 42MB input), falls back to
+    the other built-in path, then ffmpeg, then keeps separate tracks; `purego` stays pure Go
   - **HLS segment memory/speed optimization**: HLS segments stream to disk instead of buffering up to 64MiB per segment;
-    AES-128 segments always prefer Go streaming decryption (128KiB buffer; ARMv8 hardware AES measured ~560MB/s);
-    the bundled `dsh-dl-rs decrypt` helper (`aes_armv8`, measured ~170MB/s) is kept for explicit/test use and no longer
-    used for large segments since Go is faster and equally memory-bounded. HTTP still goes through Go's safe client;
+    AES-128 segments always use Go streaming decryption (128KiB buffer; ARMv8 hardware AES measured 507-574 MB/s for
+    4-48MiB segments); the bundled `dsh-dl-rs decrypt` helper reaches 230-479 MB/s after its ILP rewrite and is kept
+    for explicit/test use, since Go stays faster and equally memory-bounded. HTTP still goes through Go's safe client;
     key/IV are passed via environment variables, never argv. Segment concurrency raised to 16.
   - **Download speed**: HTTP primary/mirror probes run concurrently, clients/transports are reused across tasks by
     security/routing key, transport read buffer is 256KiB, small-file H1/H2 sampling uses less traffic, and the default

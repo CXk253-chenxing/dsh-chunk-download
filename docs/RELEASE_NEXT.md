@@ -40,8 +40,9 @@
 - 扩展/功能注册通道：`extensions` / `register` / `unregister`、scheme resolver、`download.completed|failed` hooks、`--extension`/`TTS_EXTENSIONS`。
 - 下载后处理：`autoExtract`（zip/7z/rar/tar*）、`extractDir`/`extractDelete`、`category`/`autoClassify`、`postScript`、`webhooks`。
 - BT 增强：自定义 tracker、tracker 订阅、`autoSeed`/`seedOnly`、`btstats`。
-- FTP 目录树 + FTPES；GitHub 镜像；DASH A/V muxer：Rust `dsh-dl-rs mux` 流式优先（只存 sample 元数据、逐 sample 读写），回退纯 Go `mp4ff`/ffmpeg。
-- HLS 分片内存/速度优化：分片流式落盘；AES-128 统一 Go 流式（ARMv8 硬件 AES 约 560MB/s；Rust `decrypt` 约 170MB/s，保留供显式/测试使用）；并发上限 16。
+- Rust 工具 `dsh-dl-rs` 提速：`opt-level=3` + aarch64（非 Windows）`sha2` asm（SHA-256 512MiB 172 → 1013 MB/s）+ AES 解密整块 ILP（32MiB 214 → 479 MB/s）。
+- FTP 目录树 + FTPES；GitHub 镜像；DASH A/V muxer：`auto` 按输入大小自动选择（< 8MiB 纯 Go `mp4ff` 优先；≥ 8MiB Rust `dsh-dl-rs mux` 流式优先，只存 sample 元数据、峰值内存恒定约 3MB），失败回退另一条内置路径与 ffmpeg。
+- HLS 分片内存/速度优化：分片流式落盘；AES-128 统一 Go 流式（ARMv8 硬件 AES，4–48MiB 分片 507–574 MB/s；Rust `decrypt` 优化后 230–479 MB/s 仍不及 Go，保留供显式/测试使用）；并发上限 16。
 - 下载速度优化：HTTP 主源/镜像并发探测、client/Transport 跨任务复用、Transport 读缓冲 256KiB、默认 16 连接、默认分片 512KiB；DASH 分片流式 + 双轨并行；FTP 多连接分片（REST 不支持回退单连接）、FTP/SFTP 1MiB 缓冲 + SFTP 并发预读；BT/ED2K 连接/peer 池调优。
 - CLI/MCP 运行时开关：`tts-kernel config` / MCP `config` 工具（持久化 `stateDir/settings.json`），可切换 allowPrivateNetwork/allowHTML/并发/限速/hostLimit/默认连接数/分片/httpMode/muxMode/proxy/autoProxy/resolver/jsRuntime/githubMirrorAuto/verifyResume/fsync/autoExtract/autoClassify/autoSeed/btUpload/ftpsInsecure/autoMirror/githubMirror/category；支持 get/set/unset/toggle/reset。
 - **MCP stdio 服务**：`tts-kernel mcp`（JSON-RPC 2.0；`initialize`/`tools/list`/`tools/call`）；
