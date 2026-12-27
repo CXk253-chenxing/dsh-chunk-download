@@ -57,7 +57,7 @@
 
 - 运行时只需要 Node.js >= 20；不需要 Go / Rust / Cargo 工具链。
 - **插件包不再内置 Go 内核**：首次需要内核时先检查本地缓存（`<stateDir>/bin/<platform>/tts-kernel`，默认 `~/.dsh/chunk-download/bin/<platform>/tts-kernel`）；缓存缺失或不兼容时按 `kernelVersion` 从 [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases) 下载、校验 `SHA256SUMS` 后缓存使用，并在下载完成后通过设备桥通知用户（`notifyOnKernelDownload`，默认开启）。可用 `kernel` / `TTS_KERNEL` / `kernelDownloadBase` 覆盖。
-- 插件仍内置 Rust 工具 `bin/<platform>/dsh-dl-rs`（`linux-arm64` / `linux-x64` / `android-arm64`）；全平台离线包（`-full.tar.gz`）额外包含全部平台内核，可离线使用。
+- 插件内置 Rust 工具 `bin/<platform>/dsh-dl-rs`（常规包：`linux-arm64` / `android-arm64`；全平台离线包另有 `linux-x64` 与全部平台内核，可离线使用）。
 
 ## 测速
 
