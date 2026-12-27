@@ -57,6 +57,36 @@ cd /root/dsh-chunk-download
 npm run pack:plugin      # -> dsh-chunk-download-<version>.tgz
 ```
 
+### 全平台离线包（可选，发布时上传为 `-full.tar.gz`）
+
+```bash
+# 1) 内核全平台资产（linux arm64/amd64/386、darwin arm64/amd64、windows amd64/386、android arm64）
+cd /root/tts-kernel && rm -rf dist && mkdir dist
+for pair in linux/arm64 linux/amd64 linux/386 darwin/arm64 darwin/amd64 windows/amd64 windows/386; do
+  os=${pair%/*}; arch=${pair#*/}; out="dist/tts-kernel-$os-$arch"; [ "$os" = windows ] && out="$out.exe"
+  CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w" -o "$out" .
+done
+./scripts/build-android.sh --abi arm64-v8a --out dist/tts-kernel-android-arm64
+(cd dist && sha256sum tts-kernel-* > SHA256SUMS)
+
+# 2) Rust 工具（linux-arm64/x64、android-arm64；x64 需要 x86_64-linux-gnu-gcc 与 rustup target）
+cd /root/dsh-chunk-download/rust
+cargo build --release
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc \
+  cargo build --release --target x86_64-unknown-linux-gnu
+cargo build --release --target aarch64-linux-android
+
+# 3) 以常规 npm 包为底，叠加各平台 bin/ 后打成 full 包
+cd /root/dsh-chunk-download
+mkdir -p /tmp/tts-full && npm pack --pack-destination /tmp/tts-full
+tar xzf /tmp/tts-full/dsh-chunk-download-<version>.tgz -C /tmp/tts-full
+# 把内核/ Rust 产物复制到 /tmp/tts-full/package/bin/<platform>/ 后：
+tar czf dist/dsh-chunk-download-<version>-full.tar.gz -C /tmp/tts-full package
+```
+
+> `bin/` 目录名用插件 `platformKey()`（`linux-x64`/`linux-x86`/`darwin-x64`/`win32-x64`/`win32-x86`/`android-arm64`），
+> 内核 Release 资产名用 `kernelAssetName()`（`linux-amd64`/`linux-386`/`darwin-amd64`/`windows-amd64.exe` 等）。
+
 产物不进 git（`*.tgz`、`*.tar.gz` 已忽略）；核对大小/内容/sha256。
 
 ## 4. push + 创建 Release + 上传附件 + 写说明

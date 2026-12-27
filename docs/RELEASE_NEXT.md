@@ -118,9 +118,10 @@
 
 ## 附件
 - `dsh-chunk-download-0.6.0.tgz`（`npm run pack:plugin` 生成；包含 `bin/` 内置内核/Rust 工具与 `rust/` 源码）
+- `dsh-chunk-download-0.6.0-full.tar.gz`（全平台离线包，本地 `dist/` 生成；含 linux-arm64/amd64/386、darwin-arm64/amd64、win32-x64/x86、android-arm64 内核，以及 linux-arm64/x64 与 android-arm64 的 Rust 工具）
 
 ## 验证
-- `npm run check`；`npm test`（53 项：52 pass / 1 可选跳过）
+- `npm run check`；`npm test`（55 项：54 pass / 1 可选跳过）
 - `node scripts/security-attack.mjs`（24 项全过）
 - 安装后：插件加载 ≤ 秒级（异步内核启动）；`chunk_download_control {action:"node-status"}` 可查 Node 环境
 
@@ -164,6 +165,7 @@ npm run pack:plugin
   - 包含：`index.js`、`client.js`、`lib/*.js`、`locale/*.json`、`icon.svg`、`cordis.patch.yml`、`README*.md`、`CHANGELOG.md`、`LICENSE`、`docs/*.md`、`docs/*.yml`、`assets/*.svg`、`bin`、`rust/src`、`rust/Cargo.toml`、`rust/Cargo.lock`
   - 排除：`rust/target`（否则包会多 180MB+）、`.git`、`node_modules`、`*.tgz`
 - 当前本地 `npm pack --dry-run --json` 结果：32 files，包大小约 27.3MB，解包约 72.8MB（含 linux-arm64 + android-arm64 内核与 Rust 工具）。
+- 全平台离线包（本地已生成）：`dist/dsh-chunk-download-0.6.0-full.tar.gz`，约 98MB；从常规 npm 包叠加 linux-x64/linux-x86/darwin-arm64/darwin-x64/win32-x64/win32-x86 内核与 linux-x64 Rust 工具生成。
 - 不要用 `npm publish` 代替 GitHub Release：先发内核 GitHub Release（含 Android 资产与 `SHA256SUMS`），再发插件 npm/GitHub Release。
 - 发布命令（届时才执行）：`npm pack --dry-run` → `npm publish`（`prepublishOnly` 会自动跑 `npm test`）→ `npm view dsh-chunk-download version` / `npm i -g dsh-chunk-download` 验证。
 - 若 npm 用户名/组织与 GitHub 不同，仍需 `package.json` 的 repository/homepage 指向 `CXk253-chenxing/dsh-chunk-download`。
