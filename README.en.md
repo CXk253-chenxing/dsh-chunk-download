@@ -9,137 +9,117 @@
 **Multi-protocol downloader for DSH / DEEPSEEK_HARNESS — TTS Kernel (Go) + Rust tools**
 
 ![license](https://img.shields.io/badge/license-MIT-3DA639?style=flat-square)
+![go](https://img.shields.io/badge/kernel-Go-00ADD8?style=flat-square&logo=go&logoColor=white)
+![rust](https://img.shields.io/badge/tools-Rust-DEA584?style=flat-square&logo=rust&logoColor=white)
 
 </div>
 
 ***
 
-> **0.5.0 is a big update**: the download kernel moved to Go (TTS Kernel / `tts-kernel`), protocol probing and checksum
-> verification are Rust tools (`dsh-dl-rs`), and both the host and the UI were rewritten.
->
-> **Dec 2026 rename**: the kernel was renamed from `dsh-dl` / `dsh-dl-kernel` to **TTS Kernel** (`tts-kernel`, repo `tts-kernel`); historical releases keep `dsh-dl-*` alias assets for older plugins.
+> **Docs**: [Building & handover](docs/BUILDING.md) · [Release page](docs/RELEASE_PAGE.md) · [TTS Kernel](https://github.com/CXk253-chenxing/tts-kernel) ([kernel building](https://github.com/CXk253-chenxing/tts-kernel/blob/main/docs/BUILDING.md) · [kernel release page](https://github.com/CXk253-chenxing/tts-kernel/blob/main/docs/RELEASE_PAGE.md))
 
 ## Features
 
-- **Protocols**: HTTP/HTTPS (auto-picks HTTP/1.1 or HTTP/2 by small-sample speed test), FTP/FTPS, SFTP,
-  Metalink (.meta4), HLS (VOD + live, AES-128 streamed download with Go streaming decrypt, quality cap), DASH (SegmentTemplate/List/Base, `$Time$`,
-  audio+video merged by pure-Go for inputs < 8MiB and by the streaming Rust muxer for larger ones, ffmpeg as last fallback), BitTorrent (.torrent/magnet, file selection, seeding), ED2K (server.met + KAD)
-- **Parallel ranges + resume**: 16 connections by default (1–64), resume across restarts, optional per-segment SHA-256 check
-- **Mirrors**: `mirrors[]` sorted by measured latency with failover; `autoMirror` from configured prefixes; Metalink fallback
-- **Rate limit**: per task and global (HTTP family / HLS / DASH / BT), adjustable at runtime
-- **Checksums**: `sha256` / `checksum` (md5, sha1, sha256, sha512; hex, `algo:hex`, SRI) + Rust verify tool
-- **Queue / batch / timeout / retries / cleanup on failure**: up to 50 URLs per batch, failures do not affect others
-- **Proxy**: manual `proxy`; `autoProxy` routes overseas hosts via proxy, domestic direct
-- **Notify / export**: phone notification on completion/failure; `export` drops the file into phone `Download/DeepSeekHarness`
-- **UI**: toolbar progress bar + completion toast, session header chip, sidebar entry, task panel
-  (pause / resume / retry / cancel / export / clear finished / global rate limit); with multiple tasks it shows
-  **aggregate progress** (total downloaded / total size + total speed + ETA); `chunk_download_status` prints an overall line too
-- **Agent tools**: `chunk_download`, `chunk_download_status`, `chunk_download_control`, `chunk_download_wait`,
-  `chunk_download_probe` (Rust), `chunk_download_verify` (Rust), `chunk_download_resolve` (resolve only, no download),
-  `chunk_download_bt` (BT tracker / peer / piece stats), `chunk_download_rpc` (start / inspect / stop an aria2 JSON-RPC endpoint)
-- **New in 0.6.0**:
-  - **Resolver**: `resolver: auto|ytdlp|js|command|none` plus `resolverScript` / `resolverCommand` / `resolverPath`;
-    parses video pages, playlists (`playlist`) and netdisk shares (`netdisk`); resolved URLs are still downloaded by the kernel
-  - **DASH A/V mux (picked by input size)**: `muxMode: auto|purego|ffmpeg|none`; `auto` picks pure Go for inputs
-    below 8MiB (no process spawn; measured ~2x faster at 0.5MB) and the bundled `dsh-dl-rs mux` helper for 8MiB and
-    above (keeps only sample metadata, peak memory stays ~3MB while pure Go adds ~70MB at 42MB input), falls back to
-    the other built-in path, then ffmpeg, then keeps separate tracks; `purego` stays pure Go
-  - **HLS segment memory/speed optimization**: HLS segments stream to disk instead of buffering up to 64MiB per segment;
-    AES-128 segments always use Go streaming decryption (128KiB buffer; ARMv8 hardware AES measured 507-574 MB/s for
-    4-48MiB segments); the bundled `dsh-dl-rs decrypt` helper reaches 230-479 MB/s after its ILP rewrite and is kept
-    for explicit/test use, since Go stays faster and equally memory-bounded. HTTP still goes through Go's safe client;
-    key/IV are passed via environment variables, never argv. Segment concurrency raised to 16.
-  - **Download speed**: HTTP primary/mirror probes run concurrently, clients/transports are reused across tasks by
-    security/routing key, transport read buffer is 256KiB, small-file H1/H2 sampling uses less traffic, and the default
-    min segment size is 512KiB. DASH segments stream to disk and video/audio tracks download in parallel. FTP supports
-    multi-connection range downloads with per-segment resume (fallback to a single connection when REST is unavailable);
-    FTP/SFTP use a 1MiB buffer (SFTP uses `File.WriteTo` with concurrent reads). BT/ED2K peer and connection limits were raised.
-  - **Runtime switches (CLI / MCP)**: `tts-kernel config` and the MCP `config` tool support get/set/unset/toggle/reset for
-    `allowPrivateNetwork`, `allowHTML`, `maxConcurrent`, `globalRate`, `hostLimit`, `connections`, `minSegmentSize`,
-    `httpMode`, `muxMode`, `proxy`, `autoProxy`, `resolver`, `jsRuntime`, `githubMirrorAuto`, `verifyResume`, `fsync`,
-    `autoExtract`, `autoClassify`, `autoSeed`, `btUpload`, `ftpsInsecure`, `autoMirror`, `githubMirror`, `category`; values
-    persist in `stateDir/settings.json` and apply to new tasks (rate/concurrency/hostLimit take effect immediately).
-    BT also accepts `btUpload` per task (allow upload while downloading; default pure download).
-  - **BT management**: custom `trackers[]`, `trackerSubscriptions[]` (text/JSON/bencode, fetched and merged), `autoSeed`
-    (seeds in the background after completion), `seedOnly`; `chunk_download_bt` / status show peer, piece and traffic stats
-  - **FTP / FTPES directory trees and recursive downloads**: `recursive`, `maxDepth`, `maxFiles`, `includePattern` /
-    `excludePattern`; `ftps://` and `ftpes://` use explicit AUTH TLS + PROT P, `ftpsInsecure` for self-signed certs
-  - **GitHub mirrors**: `githubMirror` prefix / `githubMirrorAuto` built-in candidates merged into `mirrors` failover
-  - **Post-processing**: `autoExtract` (zip / 7z / rar / tar*, Zip-Slip and symlink safe), `extractDir`, `extractDelete`,
-    `category` / `autoClassify`, `postScript` (file path as argv[1] + `TTS_*` env vars, no shell), `webhooks` completion callback
-- **Share-page / HTML protection (new)**: when a known netdisk/video share page falls back to direct download (no yt-dlp/resolver)
-  and the probe sees HTML, the task fails with a hint to install yt-dlp or use a resolver script instead of saving the page as
-  `completed` (`allowHTML: true` or a `.html/.htm` URL opts in; Range 206 and gzip HTML are detected). `allowHTML` /
-  `allowPrivateNetwork` are available as config and per-task options.
-- **SSRF guard (new)**: private/loopback/link-local/cloud-metadata/CGNAT targets are rejected by default (including redirects,
-  HLS/DASH segments and Metalink mirrors; dialing by resolved IP prevents DNS rebinding); loopback-origin tasks may use loopback;
-  set `allowPrivateNetwork: true` / `--allow-private` for LAN/NAS sources.
-- **Android support (new)**: `platformKey()`/`kernelAssetName()` detect Android (Termux, DSH Android container, `TTS_PLATFORM`),
-  bundle `bin/android-arm64/tts-kernel` and `bin/android-arm64/dsh-dl-rs`, and map Release assets `tts-kernel-android-*`.
-- **Kernel MCP (new)**: the kernel exposes `tts-kernel mcp` (MCP stdio server with `download/status/wait/control/probe/resolve/bt/verify/extensions/protocols/config/rpc`);
-  the plugin keeps its NDJSON `serve` access unchanged.
-- **aria2 JSON-RPC on demand (new)**: `chunk_download_rpc {action: start|status|stop, listen?, secret?}` starts the
-  aria2-compatible endpoint inside the plugin's `serve` process (default `127.0.0.1:6800`; non-loopback listeners require a
-  `secret`, which is never echoed). The standalone `tts-kernel rpc` subcommand remains available; the plugin does not start
-  RPC implicitly.
-- **Hardened startup / supply chain (new)**: `SHA256SUMS` verification for downloaded kernels is mandatory (fail-closed;
-  `allowUnverifiedKernel` opts out; custom download bases are verified too); downloaded kernels must report their own version;
-  Node installation verifies `SHASUMS256.txt` (`allowUnverifiedNode` opts out); version handshake warns on incompatible kernels.
-- **Auto-provisioned Go kernel**: a `bin/<os>-<arch>/tts-kernel` is bundled (linux-arm64 and android-arm64 in this repo); on other
-  platforms (or if missing) the plugin downloads the matching binary from
-  [TTS Kernel releases](https://github.com/CXk253-chenxing/tts-kernel/releases) and caches it under
-  `~/.dsh/chunk-download/bin/<platform>/`. Override with config `kernel`, env `TTS_KERNEL` (legacy `DSH_DL_KERNEL`) or `kernelDownloadBase`
-- **Platforms**: `android-arm64` (bundled/Termux/DSH Android container), `linux-arm64 / linux-x64 / linux-x86 (386)`, `darwin-arm64 / darwin-x64`, `win32-x64 / win32-x86 (386)`
-  (x86 uses the kernel release 386 assets; auto-selected since 0.5.4. Rust tools exist for linux-arm64/x64 only; on x86
-  `probe` falls back to Go `detect`)
-- **No Go / Rust / Cargo toolchain is needed at runtime**: the Go kernel and Rust tools are prebuilt binaries
-  (linux-arm64 and android-arm64 are bundled; other platforms download and cache the kernel automatically). A Go environment is only
-  needed to build the kernel from source; a stock Android device has no Go and still runs the prebuilt kernel.
+- **Protocols**: HTTP/HTTPS (auto HTTP/1.1 vs HTTP/2 by small-sample speed test), FTP/FTPS/FTPES, SFTP, Metalink (`.meta4`), HLS (VOD + live, AES-128 streamed decrypt, quality cap), DASH (SegmentTemplate/List/Base, `$Time$`, parallel A/V tracks, size-based pure-Go/Rust streaming mux with ffmpeg fallback), BitTorrent (`.torrent`/magnet, file selection, seeding, tracker subscriptions), ED2K (server.met + KAD).
+- **Ranges + resume**: 16 connections by default (1–64), work stealing, resume across restarts, optional per-segment SHA-256 check (`verifyResume`); FTP multi-connection ranges (single-connection fallback when REST is unavailable).
+- **Mirrors**: `mirrors[]` sorted by probed latency with failover; `autoMirror` from prefixes; `githubMirror`/`githubMirrorAuto`; Metalink fallback.
+- **Rate limits & queue**: per task and global (HTTP family / HLS / DASH / BT), adjustable at runtime; batches up to 50 URLs; priority; timeout/retry/cleanup.
+- **Resolver**: `resolver: auto|ytdlp|js|command|none`; video pages, playlists (`playlist`), netdisk shares (`netdisk`), FTP directory trees, same-host HTTP recursion; JS scripts run in the kernel's built-in **goja** sandbox by default (no Node.js needed), with `jsRuntime: auto|goja|node`; `chunk_download_resolve` parses without downloading.
+- **Post-processing**: `autoExtract` (zip/7z/rar/tar*, Zip-Slip and symlink safe), `extractDir`/`extractDelete`, `category`/`autoClassify`, `postScript` (file path as argv[1] + `TTS_*` env vars, no shell), `webhooks`.
+- **BT management**: `trackers[]`, `trackerSubscriptions[]` (text/JSON/bencode), `autoSeed`, `seedOnly`, peer/piece/traffic stats in `chunk_download_bt` and `chunk_download_status`.
+- **UI**: toolbar progress bar + completion toast, session header chip, sidebar entry, task panel (pause/resume/retry/cancel/export/clear finished/global rate limit); aggregate progress for multiple tasks; `export` sends files to phone `Download/DeepSeekHarness`.
+- **Runtime switches**: `tts-kernel config` and MCP `config` support `get/set/unset/toggle/reset` for `allowPrivateNetwork`, `allowHTML`, `maxConcurrent`, `globalRate`, `hostLimit`, `connections`, `minSegmentSize`, `httpMode`, `muxMode`, `proxy`, `autoProxy`, `resolver`, `jsRuntime`, `githubMirrorAuto`, `verifyResume`, `fsync`, `autoExtract`, `autoClassify`, `autoSeed`, `btUpload`, `ftpsInsecure`, `autoMirror`, `githubMirror`, `category`.
+- **Kernel entry points**: `tts-kernel serve` (NDJSON over stdio, used by the plugin) / `tts-kernel mcp` (MCP stdio) / `tts-kernel rpc` (standalone aria2 JSON-RPC); `chunk_download_rpc` can start/stop an aria2 endpoint inside the plugin's serve process (default `127.0.0.1:6800`; non-loopback listeners require a secret).
 
-## Speed (measured)
+## Tools
 
-**Local loopback, 512 MB (2026-12-20 independent review, no public-network jitter):**
+| Tool | Purpose |
+| --- | --- |
+| `chunk_download` | Create download tasks (single/batch, mirrors, checksum, resolver, recursive, post-processing, BT seeding, export) |
+| `chunk_download_status` | Task list / single task status (with aggregate progress) |
+| `chunk_download_control` | Pause/resume/retry/cancel/remove/export/limit/clear finished/node environment |
+| `chunk_download_wait` | Wait for a terminal state (including post-processing) |
+| `chunk_download_probe` | Protocol/size/Range/ETag/filename/HTML probe (Rust) |
+| `chunk_download_verify` | Verify a local file (md5/sha1/sha256/sha512; Rust) |
+| `chunk_download_resolve` | Resolve only (yt-dlp/JS/command/recursive) |
+| `chunk_download_bt` | BT tracker/peer/piece/traffic stats |
+| `chunk_download_rpc` | Start/inspect/stop an aria2 JSON-RPC compatible endpoint |
 
-| Metric | Plugin group (DSH) | Kernel CLI |
-| --- | --- | --- |
-| 5-run average | **51.5 MB/s** | **64.9 MB/s** |
-| 5 runs | 57.1 / 57.1 / 54.7 / 39.5 / 49.3 | 65.2 / 66.6 / 66.1 / 59.3 / 67.4 |
-| Best of 3 extremes | 61.2 MB/s | 65.5 MB/s |
+## Interfaces
 
-- 512 MB file, 16 connections, local Go file server (no NIC); the plugin is ~26% slower than the CLI (NDJSON progress overhead), gap narrows to ~7% on sustained transfers
-- End-to-end average (size / wall time). **Instantaneous progress-bar samples are not throughput** (they can exceed 100 MB/s)
+- **NDJSON `serve`**: `add`, `list`, `pause`, `resume`, `cancel`, `retry`, `remove`, `limit`, `resolve`, `version`, `btstats`, `extensions`, `register`, `unregister`, `rpc-start`, `rpc-status`, `rpc-stop`, `shutdown`; requests may carry `rid` and receipts echo it.
+- **MCP**: `tts-kernel mcp` exposes MCP stdio (JSON-RPC 2.0) with tools `download`, `status`, `wait`, `control`, `probe`, `resolve`, `bt`, `verify`, `extensions`, `protocols`, `config`, `rpc`; `chunk_download*` aliases are accepted.
+- **aria2 JSON-RPC**: `tts-kernel rpc` standalone, or start/stop at runtime via `chunk_download_rpc` / MCP `rpc` / NDJSON `rpc-start`; default `127.0.0.1:6800/jsonrpc`; supports `addUri`/`addTorrent`/`addMetalink`/`tellStatus`/`tellActive`/`tellWaiting`/`tellStopped`/`pause`/`unpause`/`remove`/`getGlobalStat`/`changeGlobalOption`/`system.multicall` etc.; non-loopback listeners require `secret` and receipts only return `secretSet`.
+- **Web routes**: `/chunk-download/tasks`, `/chunk-download/control`, `/chunk-download/ui-log` (same-origin/loopback checks, optional `webToken`).
+- **Platforms**: `linux-arm64 / linux-x64 / linux-x86(386)`, `darwin-arm64 / darwin-x64`, `win32-x64 / win32-x86(386)`, `android-arm64`; Rust tools: `linux-arm64 / linux-x64 / android-arm64`.
 
-**Public network, 92 MB `node-v22.0.0.tar.gz`, 16 connections (auto HTTP/1.1 vs HTTP/2):**
+## Install and run
 
-| Mirror | **Go kernel** | aria2 (`-x16 -s16 -k1M`) |
-| --- | --- | --- |
-| Huawei Cloud | **18.6 MB/s** | 10.9 MB/s |
-| npmmirror | **23.5 MB/s** | 9.7 MB/s |
-| Tencent Cloud | **21.4 MB/s** | 9.6 MB/s |
-| Aliyun | **10.6 MB/s** (auto HTTP/2) | fails |
+- Runtime needs only Node.js >= 20; no Go/Rust/Cargo toolchain required.
+- The plugin bundles `bin/<platform>/tts-kernel` and `bin/<platform>/dsh-dl-rs`; when the kernel is missing it downloads the matching binary from [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases), verifies `SHA256SUMS`, and caches it under `~/.dsh/chunk-download/bin/<platform>/`. Override with `kernel` / `TTS_KERNEL` / `kernelDownloadBase`.
+- The regular npm package bundles `linux-arm64` and `android-arm64`; the full offline package (`-full.tar.gz`) adds every platform kernel plus `linux-arm64 / linux-x64 / android-arm64` Rust tools.
+
+## Speed
+
+```bash
+node bench/speedup.mjs 4                         # local throttled simulation: 256KB/s per connection, 1 vs 8 connections
+node bench/real.mjs <url> --conn 1,4,8,16        # real network: compare connection counts
+```
+
+Reference output (`node bench/speedup.mjs 4`, 4MB file, aarch64 Linux; server simulates ~256KB/s per connection):
+
+| Connections | Time | Average throughput | Segments |
+| --- | --- | --- | --- |
+| 1 | 16.26s | 0.25 MB/s | 1 |
+| 8 | 2.20s | 1.82 MB/s | 8 |
+| Speedup | — | **7.40×** | — |
+
+Real-world speedup depends on whether the server throttles per connection; public-network results depend on egress bandwidth and CDN policy — use the current output of `bench/real.mjs`. Do not compare progress-bar instantaneous samples with end-to-end averages.
 
 ## Security
 
-- **File names**: plain file names only (no `/`, `\`, `..`); nothing is written outside the download directory
-- **Directory allowlist**: `dir` must stay under `allowedDirRoots` (default: the configured `dir`; add more roots in config)
-- **Verify paths**: `chunk_download_verify` `path` is restricted to `allowedDirRoots` too
-- **Headers**: `Host` / `Content-Length` / `Transfer-Encoding` etc. cannot be overridden; CR/LF rejected
-- **Web routes**: `/chunk-download/{tasks,control,ui-log}` enforce same-origin (loopback Host, same Origin, no `Sec-Fetch-Site: cross-site`); optional `webToken`
-- **Kernel pin**: downloads `releases/download/<kernelVersion>/` (currently `v0.5.4`) and checks the reported version; set empty to follow `latest`
+- **SSRF guard**: private/loopback/link-local/cloud-metadata/CGNAT targets are rejected by default, including redirects, HLS/DASH segments, and Metalink mirrors; dialing uses the resolved IP against DNS rebinding; loopback-origin tasks may use loopback; opt in with `allowPrivateNetwork: true` / `--allow-private`.
+- **HTML/share-page protection**: when a known netdisk/video share page has no resolver and the probe sees HTML, the task fails with a hint instead of saving the page as completed; `allowHTML` opts in; `.html/.htm` URLs are treated as explicit web pages.
+- **Filenames & paths**: `filename` accepts a plain filename only (rejects separators, `..`, control chars, Windows-invalid chars and reserved device names); `dir`, `verify path`, `export`, and `remove` paths are constrained by `allowedDirRoots` and realpath checks; symlinks are rejected before writing.
+- **Fail-closed whitelists**: explicit `allowedDirRoots` / `allowedLocalRoots` with empty/invalid/all-invalid entries refuse to start; kernel `--allow-dir` behaves the same.
+- **Headers**: `Host`/`Content-Length`/`Transfer-Encoding` and CR/LF are rejected; count/size limits apply; `probe` headers are validated too.
+- **Web routes**: same-origin/loopback checks, `Sec-Fetch-Site: cross-site` rejected, `Origin` must match when present; optional `webToken`; `ui-log` is single-line and size-limited.
+- **Supply chain**: `SHA256SUMS` for the kernel release is mandatory (missing/mismatch refused by default; `allowUnverifiedKernel` opts out; custom download bases are verified too); the kernel must report its own version; cached digests are rechecked; Node installation verifies `SHASUMS256.txt`.
+- **Kernel side**: SFTP verifies `~/.ssh/known_hosts` by default (missing file refuses; only `sshInsecureIgnoreHostKey` skips); extraction rejects Zip Slip/symlinks/overwrites and caps entry count; cross-host subrequests drop sensitive headers; redirects are capped and stripped cross-origin; HLS/DASH segment count/size/concurrency are capped; ffmpeg uses a temp file + `-nostdin` + `-protocol_whitelist file,pipe`; aria2 RPC rejects cross-site Origin, non-loopback Host without a secret, and invalid JSONP.
+- **Security regression**: `node scripts/security-attack.mjs` covers 24 attack cases (path traversal, symlinks, whitelists, headers, protocol hardening, etc.).
 
-## References & thanks
+## Tests
 
-- [TTS Kernel](https://github.com/CXk253-chenxing/tts-kernel) — the Go download kernel source (MIT; Tread The Sky)
-- [YunX](https://github.com/CYQawa/YunX) — original inspiration (0.1–0.4 design)
+```bash
+npm run check                         # JS syntax check
+npm test                              # plugin/kernel client/client logic/UI render
+node scripts/security-attack.mjs      # 24 security regression cases
+node bench/speedup.mjs 4              # local throttled benchmark
+
+cd rust && cargo test --release && cargo clippy --release
+cd tts-kernel && go vet ./... && go test -count=1 ./...
+```
+
+- `npm test` uses a local HTTP file server and does not access the internet; the UI render case is skipped when React is not installed.
+- Kernel tests include protocol and NDJSON/aria2 e2e; the real-network ED2K case requires `DSH_E2E_ED2K_LINK` and is skipped otherwise.
+- Test and benchmark numbers vary by environment; use the current repository output before a release.
+
+## Docs
+
+- [Building & handover](docs/BUILDING.md) — layered build, interfaces, pitfalls, tests, handover checklist
+- [Release page](docs/RELEASE_PAGE.md) — release notes for this version
+- Kernel: [building](https://github.com/CXk253-chenxing/tts-kernel/blob/main/docs/BUILDING.md) · [release page](https://github.com/CXk253-chenxing/tts-kernel/blob/main/docs/RELEASE_PAGE.md) · [MCP](https://github.com/CXk253-chenxing/tts-kernel/blob/main/docs/mcp.md) · [aria2 RPC](https://github.com/CXk253-chenxing/tts-kernel/blob/main/docs/aria2-rpc.md) · [NDJSON](https://github.com/CXk253-chenxing/tts-kernel/blob/main/docs/ndjson-protocol.md)
+
+## Acknowledgements
+
+- [TTS Kernel](https://github.com/CXk253-chenxing/tts-kernel) — the Go download kernel (MIT)
+- [YunX](https://github.com/CYQawa/YunX) — original inspiration
 - [Gopeed](https://github.com/GopeedLab/gopeed) / [goed2k](https://github.com/monkeyWie/goed2k) (MIT) — ED2K client
 - [anacrolix/torrent](https://github.com/anacrolix/torrent) (MPL-2.0) — BitTorrent
 - [jlaffaye/ftp](https://github.com/jlaffaye/ftp), [pkg/sftp](https://github.com/pkg/sftp) — FTP / SFTP
 - [reqwest](https://github.com/seanmonstar/reqwest), RustCrypto (md-5 / sha1 / sha2) — Rust tools
-- Competing plugins dsh-smart-dl / dlx-downloader / dsh-downloader — feature comparison & inspiration
-- DEEPSEEK_HARNESS / DSH — plugin system, UI slots and theme
+- DEEPSEEK_HARNESS / DSH — plugin mechanism, UI slots and theme
 
 ## License
 
-**MIT**. The new implementation (Go kernel, Rust tools, host and UI) is rewritten from scratch and no longer
-uses the old AGPL license; all dependencies are permissive (MIT / Apache-2.0 / BSD), except anacrolix/torrent
-(MPL-2.0), used only as a library dependency.
+**MIT**. The Go kernel, Rust tools, host, and UI are rewritten code; dependencies keep their own licenses (MIT / Apache-2.0 / BSD; `anacrolix/torrent` is MPL-2.0 as a library dependency).

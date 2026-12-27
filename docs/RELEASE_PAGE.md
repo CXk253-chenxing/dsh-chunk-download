@@ -1,0 +1,102 @@
+# v0.6.0 · dsh-chunk-download
+
+**TTS Kernel（Go）+ Rust 工具驱动的 DSH 多协议下载插件**：HTTP/HTTPS、FTP/FTPS/FTPES、SFTP、Metalink、HLS（VOD + 直播）、DASH、BitTorrent、ED2K；分片并发、断点续传、多源镜像、限速、校验、解析器、后处理、aria2 JSON-RPC 兼容端点，以及工具栏/面板/通知/导出界面。
+
+> 本文档是发布页正文，可直接用于 GitHub Release。构建与接手见 [BUILDING.md](BUILDING.md)。
+
+## 功能
+
+- **多协议**：HTTP/HTTPS（HTTP/1.1 与 HTTP/2 小样本测速自动择优）、FTP/FTPS/FTPES、SFTP、Metalink（`.meta4`）、HLS（VOD + 直播、AES-128 分片流式解密、码率选择）、DASH（SegmentTemplate/List/Base、`$Time$`、音视频双轨并行、按大小自动选择纯 Go/Rust 流式合并、ffmpeg 兜底）、BitTorrent（`.torrent`/magnet、选文件、做种、tracker 订阅）、ED2K（server.met + KAD）。
+- **分片与续传**：默认 16 连接（1–64 可调）、工作窃取、断点续传、可选按段 SHA-256 校验（`verifyResume`）；FTP 多连接分段（REST 不支持时回退单连接）。
+- **多源镜像**：`mirrors[]` 探测延迟排序 + 故障切换；`autoMirror` 按前缀生成；`githubMirror`/`githubMirrorAuto`；Metalink 首源失败回退。
+- **限速与队列**：任务级 + 全局（HTTP 系 / HLS / DASH / BT），运行中可热改；批量最多 50 条；优先级；超时/重试/失败清理。
+- **解析器**：`resolver: auto|ytdlp|js|command|none`；支持视频页、播放列表（`playlist`）、网盘分享（`netdisk`）、FTP 目录树、HTTP 同 host 递归；JS 解析脚本默认由内核内置 **goja** 沙箱执行（不需要 Node.js），`jsRuntime: auto|goja|node` 可选；`chunk_download_resolve` 可只解析不下载。
+- **下载后处理**：`autoExtract`（zip/7z/rar/tar*，防 Zip Slip/符号链接）、`extractDir`/`extractDelete`、`category`/`autoClassify`、`postScript`（文件路径作 argv[1] + `TTS_*` 环境变量，不经 shell）、`webhooks`。
+- **BT 管理**：`trackers[]`、`trackerSubscriptions[]`（文本/JSON/bencode 自动拉取合并）、`autoSeed`、`seedOnly`、`chunk_download_bt` 与 `chunk_download_status` 的 peer/分片/流量统计。
+- **界面**：工具栏进度条 + 完成提示、会话标题栏进度胶囊、侧边栏入口、任务面板（暂停/继续/重试/取消/导出/清理已完成/全局限速）；多任务显示总进度；`export` 可把文件送到手机 `Download/DeepSeekHarness`。
+- **运行时开关**：`tts-kernel config` 与 MCP `config` 支持 `get/set/unset/toggle/reset`，覆盖 `allowPrivateNetwork`、`allowHTML`、`maxConcurrent`、`globalRate`、`hostLimit`、`connections`、`minSegmentSize`、`httpMode`、`muxMode`、`proxy`、`autoProxy`、`resolver`、`jsRuntime`、`githubMirrorAuto`、`verifyResume`、`fsync`、`autoExtract`、`autoClassify`、`autoSeed`、`btUpload`、`ftpsInsecure`、`autoMirror`、`githubMirror`、`category`。
+
+## 工具
+
+| 工具 | 作用 |
+| --- | --- |
+| `chunk_download` | 创建下载任务（单 URL/批量、镜像、校验、解析器、递归、解压/分类/脚本/webhook、BT 做种、导出） |
+| `chunk_download_status` | 任务列表 / 单任务状态（含总进度） |
+| `chunk_download_control` | 暂停/继续/重试/取消/移除/导出/限速/清理已完成/节点环境 |
+| `chunk_download_wait` | 等待任务终态（含后处理） |
+| `chunk_download_probe` | 协议/大小/Range/ETag/文件名/HTML 探测（Rust） |
+| `chunk_download_verify` | 本地文件校验（md5/sha1/sha256/sha512；Rust） |
+| `chunk_download_resolve` | 只解析不下载（yt-dlp/JS/命令/递归） |
+| `chunk_download_bt` | BT tracker/peer/分片/流量统计 |
+| `chunk_download_rpc` | 启动/查看/停止 aria2 JSON-RPC 兼容端点 |
+
+## 接口
+
+- **NDJSON `serve`**（插件与内核之间）：`add`、`list`、`pause`、`resume`、`cancel`、`retry`、`remove`、`limit`、`resolve`、`version`、`btstats`、`extensions`、`register`、`unregister`、`rpc-start`、`rpc-status`、`rpc-stop`、`shutdown`；请求可带 `rid`，回执原样回显。
+- **MCP**：内核 `tts-kernel mcp` 提供 MCP stdio（JSON-RPC 2.0），工具 `download`、`status`、`wait`、`control`、`probe`、`resolve`、`bt`、`verify`、`extensions`、`protocols`、`config`、`rpc`；兼容 `chunk_download*` 别名。
+- **aria2 JSON-RPC**：`tts-kernel rpc` 独立进程，或通过 `chunk_download_rpc` / MCP `rpc` / NDJSON `rpc-start` 在运行中启停；默认 `127.0.0.1:6800/jsonrpc`，支持 `addUri`/`addTorrent`/`addMetalink`/`tellStatus`/`tellActive`/`tellWaiting`/`tellStopped`/`pause`/`unpause`/`remove`/`getGlobalStat`/`changeGlobalOption`/`system.multicall` 等；非回环监听强制要求 `secret`，回执只回 `secretSet`。
+- **Web 路由**：`/chunk-download/tasks`、`/chunk-download/control`、`/chunk-download/ui-log`（同源/回环校验，可选 `webToken`）。
+- **CLI（内核）**：`fetch | serve | rpc | mcp | detect | resolve | protocols | extensions | config | version`。
+- **平台**：`linux-arm64 / linux-x64 / linux-x86(386)`、`darwin-arm64 / darwin-x64`、`win32-x64 / win32-x86(386)`、`android-arm64`；Rust 工具为 `linux-arm64 / linux-x64 / android-arm64`。
+
+## 测速
+
+仓库提供两个可复现脚本：
+
+```bash
+node bench/speedup.mjs 4                         # 本地限速模拟：单连接 256KB/s，对比 1 与 8 连接
+node bench/real.mjs <url> --conn 1,4,8,16        # 真实网络：对比不同连接数
+```
+
+参考输出（`node bench/speedup.mjs 4`，4MB 文件，aarch64 Linux；服务端模拟单连接限速约 256KB/s）：
+
+| 连接数 | 耗时 | 平均吞吐 | 分片 |
+| --- | --- | --- | --- |
+| 1 | 16.26s | 0.25 MB/s | 1 |
+| 8 | 2.20s | 1.82 MB/s | 8 |
+| 加速比 | — | **7.40×** | — |
+
+说明：真实加速比取决于服务端是否对单连接限速；单连接已跑满带宽时并行不会更快。公网结果受出口带宽与 CDN 策略影响，以 `bench/real.mjs` 当前环境输出为准；不要用进度条的瞬时采样值代替端到端平均吞吐。
+
+## 安全
+
+- **SSRF 防护**：默认拒绝私网/回环/链路本地/云元数据/CGNAT 目标，覆盖重定向、HLS/DASH 分片、Metalink 镜像；拨号按解析 IP 防 DNS 重绑定；回环源任务自身允许回环；`allowPrivateNetwork: true` / `--allow-private` 显式放行。
+- **HTML/分享页防误下**：已知网盘/视频分享页未安装解析器且探测到 HTML 时任务明确失败并提示需要解析器；`allowHTML` 显式放行；`.html/.htm` 链接视为用户明确要网页。
+- **文件名与路径**：`filename` 只接受纯文件名（拒绝路径分隔符、`..`、控制字符、Windows 非法字符与保留设备名）；`dir`、`verify path`、`export`、`remove` 删除路径都受 `allowedDirRoots` 约束，realpath 校验；写入前拒绝符号链接。
+- **白名单 fail-closed**：`allowedDirRoots` / `allowedLocalRoots` 显式配置含空项/非合法值/全部失效时拒绝启动；内核 `--allow-dir` 同样 fail-closed。
+- **请求头**：拒绝 `Host`/`Content-Length`/`Transfer-Encoding` 等危险头与 CR/LF；数量/大小上限；`probe` 的 headers 同样校验。
+- **Web 路由**：同源/回环校验，`Sec-Fetch-Site: cross-site` 拒绝；带 `Origin` 时必须同源；可选 `webToken`；`ui-log` 单行化并限大小。
+- **供应链**：内核 Release 的 `SHA256SUMS` 强制校验（缺失/不匹配默认拒绝，`allowUnverifiedKernel` 显式放行；自定义下载源也校验）；内核必须自报版本；缓存摘要复核；Node 安装校验 `SHASUMS256.txt`。
+- **内核侧**：SFTP 默认校验 `~/.ssh/known_hosts`（缺失即拒绝，仅 `sshInsecureIgnoreHostKey` 跳过）；解压防 Zip Slip/符号链接/覆盖已有文件/条目数上限；跨主机子请求不发送敏感头，重定向上限并跨域剥离；HLS/DASH 分片数/大小/并发上限；ffmpeg 使用临时文件 + `-nostdin` + `-protocol_whitelist file,pipe`；aria2 RPC 拒绝跨站 Origin、非回环 Host（无 secret 时）与非法 JSONP。
+- **安全回归**：`node scripts/security-attack.mjs` 覆盖 24 项攻击场景（路径遍历、符号链接、白名单、请求头、协议防呆等）。
+
+## 测试脚本
+
+```bash
+npm run check                         # JS 语法检查
+npm test                              # 插件/内核客户端/客户端逻辑/UI 渲染
+node scripts/security-attack.mjs      # 24 项安全回归
+node bench/speedup.mjs 4              # 本地限速加速基准
+node bench/real.mjs <url> --conn 1,4,8,16
+
+cd rust && cargo test --release && cargo clippy --release
+cd tts-kernel && go vet ./... && go test -count=1 ./...
+```
+
+- `npm test` 使用本地 HTTP 文件服务器，不访问外网；未安装 React 时 UI 渲染用例跳过。
+- 内核测试包含各协议与 NDJSON/aria2 e2e；ED2K 真实网络用例需 `DSH_E2E_ED2K_LINK`，未设置时跳过。
+- 测试结果与基准数据随环境变化；发布前以当前仓库输出为准。
+
+## 参考与致谢
+
+- [TTS Kernel](https://github.com/CXk253-chenxing/tts-kernel) — 本项目的 Go 下载内核（MIT）
+- [YunX（云析）](https://github.com/CYQawa/YunX) — 最初的灵感来源
+- [Gopeed](https://github.com/GopeedLab/gopeed) / [goed2k](https://github.com/monkeyWie/goed2k)（MIT）— ED2K 客户端
+- [anacrolix/torrent](https://github.com/anacrolix/torrent)（MPL-2.0）— BitTorrent
+- [jlaffaye/ftp](https://github.com/jlaffaye/ftp)、[pkg/sftp](https://github.com/pkg/sftp) — FTP / SFTP
+- [reqwest](https://github.com/seanmonstar/reqwest)、RustCrypto（md-5 / sha1 / sha2）— Rust 工具
+- DEEPSEEK_HARNESS / DSH — 插件机制、UI 槽位与主题
+
+## 许可
+
+**MIT**。Go 内核、Rust 工具、宿主与界面均为重写代码；依赖库保持各自许可（MIT / Apache-2.0 / BSD，`anacrolix/torrent` 为 MPL-2.0 库依赖）。

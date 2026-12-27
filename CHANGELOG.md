@@ -2,14 +2,12 @@
 
 版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)；本项目处于 `0.x`，接口仍可能调整。
 
-> 下一版发布草稿/清单见 [docs/RELEASE_NEXT.md](docs/RELEASE_NEXT.md)（本地准备，未推送；分支合并与 Release 留到发布时）。
-
 ## [0.6.0] - 2026-12-21
 
 跨度较大的一次更新（NDJSON 协议不变，插件仍走 NDJSON over stdio）：
 
 - **0.6.0 补强（2026-12-25，内核优先）**：
-  - **启动优化（2026-12-26）**：插件 apply **不再主动启动内核**；**UI 轮询（`/chunk-download/tasks`）也绝不拉起内核**，未启动时读取 `stateDir/plugin/tasks-cache.json` 的落盘快照。只有首次工具调用或显式控制操作才启动内核（之前 apply 后 4 秒内 UI 轮询就会请求 /tasks → `refresh()` → `initKernel()`，仍会 exec 36MB 内核两次：version + serve，等于没有惰性化）。应用启动本身保持 10ms 级。同时发现 keepalive 名单仍强制保活本插件，临时停用需在 `/root/.dsh/plugin-keepalive.json` 的 `paused` 中加入 `dsh-chunk-download`（已配置）。
+  - **启动优化（2026-12-26）**：插件 apply **不再主动启动内核**；**UI 轮询（`/chunk-download/tasks`）也绝不拉起内核**，未启动时读取 `stateDir/plugin/tasks-cache.json` 的落盘快照。只有首次工具调用或显式控制操作才启动内核；版本探测异步执行，不阻塞宿主事件循环。
   - **HTTP 分片读路径优化**：`readSegment` / `downloadSingle` 的读缓冲从 64KiB 提到 256KiB（每个连接常驻 256KiB，默认 16 连接约 4MiB），每次读块的 `read`/`WriteAt` 系统调用降到 1/4；不限速时令牌桶走无锁快路径（`Limiter.rateAtomic`），不再每块抢两次互斥锁；进度按 1MiB 或 100ms 批量落账，完成标记与最后一批进度同锁提交（work-stealing 缩小 End 时按新的 SegmentTotal 截断），避免高带宽/弱设备/proot 下的锁竞争与 syscall 开销。
   - **HLS 分片内存/速度优化（Go 流式解密优先）**：HLS 分片边下载边写入磁盘，不再把单段最多 64MiB 整段读入内存。AES-128 分片统一优先 Go 流式解密（128KiB 缓冲，ARMv8 硬件 AES 实测 32MiB 分片约 561MB/s）；Rust `dsh-dl-rs decrypt`（`aes_armv8`）实测约 170MB/s，因此不再按大小切到 Rust（Rust 解密保留供显式/测试使用）。网络请求仍走 Go 安全客户端（SSRF/Range/请求头/代理），密钥/IV 通过环境变量传递、不出现在 argv。HLS 并发上限 8→16；覆盖 VOD 与直播；新增跨块加密分片与 Rust 解密路径回归测试。
   - **下载速度优化（2026-12-26，第二轮）**：
@@ -34,7 +32,7 @@
   - **Android 运行支持**：`platformKey()` / `kernelAssetName()` 识别 Android（Termux/DSH Android 容器/`TTS_PLATFORM`），映射 `android-arm64` 等资产；
     随包新增 `bin/android-arm64/tts-kernel` 与 `bin/android-arm64/dsh-dl-rs`；Android CGO 二进制沙箱按当前 VmSize 设 `RLIMIT_AS`（固定 4GiB 会 OOM）。
   - **内核新增 MCP stdio 服务**（`tts-kernel mcp`）：供 MCP 客户端直接调用下载内核（`download/status/wait/control/probe/resolve/bt/verify/extensions/protocols`，兼容 `chunk_download*` 别名）；插件仍使用原 NDJSON `serve` 访问，行为不变，两者独立运行（建议不同 `--state`）。
-  - `docs/ROADMAP.md` 去掉已完成项；本地安全攻击测试扩展到 24 项（全部通过）；插件 `npm test` 53 项（52 pass / 1 可选跳过）。
+  - 安全攻击测试扩展到 24 项（全部通过）；插件 `npm test` 53 项（52 pass / 1 可选跳过）。
 
 - **0.6.0 新增能力（2026-12-24，内核 + 插件同步）**：
   - **Resolver 解析接口**：`resolver`（`auto`/`ytdlp`/`js`/`command`/`none`）+ `resolverPath`/`resolverScript`/`resolverCommand`/`resolverArgs`，
@@ -129,11 +127,11 @@
       Node.js 安装先取同镜像 `SHASUMS256.txt`、失败回退官方 `nodejs.org/dist`，仍拿不到则拒绝（`allowUnverifiedNode` 显式放行）。
     - **扩展清单原子加载**：先校验全部扩展/功能（含 scheme 冲突），全部通过才注册，避免「注册了一半」。
     - **BT 完成落盘竞态**：下载完成时等待所有分片 `PieceState.Marking=false` 再关闭 torrent client，修复 `TestTorrentDownloadFromLocalSeeder` 偶发「文件未落盘 / error marking piece complete: closed」。
-    - **本地安全攻击测试**：19 项全部通过（脚本：`scripts/security-attack.mjs`，`TTS_KERNEL=... node scripts/security-attack.mjs`）（路径遍历、`...zip` 解压逃逸、extractDir/category 符号链接、覆盖已有文件、共享 extractDir 删除、Host 伪造、默认 JS 回退 Node、goja 环境泄露、内存炸弹隔离、敏感头脱敏/镜像泄露、扩展 scheme 劫持、yt-dlp 选项注入、NDJSON 内联二进制、allow-dir、RPC 跨站、内核下载 fail-closed、ui-log 注入）。
+    - **安全攻击测试**：19 项全部通过（脚本：`scripts/security-attack.mjs`，`TTS_KERNEL=... node scripts/security-attack.mjs`）（路径遍历、`...zip` 解压逃逸、extractDir/category 符号链接、覆盖已有文件、共享 extractDir 删除、Host 伪造、默认 JS 回退 Node、goja 环境泄露、内存炸弹隔离、敏感头脱敏/镜像泄露、扩展 scheme 劫持、yt-dlp 选项注入、NDJSON 内联二进制、allow-dir、RPC 跨站、内核下载 fail-closed、ui-log 注入）。
   - **JS resolver 内置 goja 沙箱（2026-12-24）**：
     - `resolver: "js"` 默认不再依赖外部 Node.js：内核内置 **goja** 沙箱直接执行脚本（只注入 `console.log/info/warn/error` 与极简 `process.argv` / `process.env.TTS_RESOLVER_URL` / `process.exit`；
       不提供 `require`/`module`/`exports`/`fs`/网络/定时器/子进程，不暴露宿主环境变量；有 30s 超时、1024 栈深、8MB 输出上限，脚本上限 2MB）。
-    - `jsRuntime` 选项：`auto`（默认，goja 优先；脚本用到 Node API 时若本机有 node 则回退 node）/ `goja`（仅内置沙箱）/ `node`（仅外部 node）；`nodePath` 可指定 node 可执行文件。
+    - `jsRuntime` 选项：`auto`（默认，goja 优先；脚本用到 Node API 时若环境中有 node 则回退 node）/ `goja`（仅内置沙箱）/ `node`（仅外部 node）；`nodePath` 可指定 node 可执行文件。
     - **首次使用提示**：`resolver: "js"` 且当前没有 Node.js 时，首次调用会返回 `needNode: true` 提示是否下载 Node.js 环境（状态落盘 `node-prompt.json`，只提示一次）；
       用户确认后调用 `chunk_download_control {action:"install-node"}` 下载 Node.js（走内核下载 + 自动解压 tar.xz/tar.gz/zip 到 `~/.dsh/chunk-download/node/`，约 30MB；默认 `nodeDownloadBase` 可换镜像）；
       `chunk_download_control {action:"node-status"}` 查看 Node.js 是否可用。
@@ -148,10 +146,6 @@
     - **内核防孤儿**：`armParentDeathSignal` 补上 `getppid()` 前后对比（fork 后父进程已死 → 立即退出），并用 `runtime.LockOSThread`
       把主 goroutine 钉在设置 PDEATHSIG 的线程上（PDEATHSIG 是线程级属性，Go 调度器迁移/回收线程会让保护失效），
       避免旧 Web 被强杀时内核子进程成为孤儿、拖住 Web 重启/容器退出。
-    - 说明：本地用隔离 `DSH_HOME` 实测了一次完整启动（26 个插件）：**本插件自身 init 约 1.7s**（主要是等 `tools` 服务）、
-      `dsh-our-free-model` 约 14s 并拖到 31.8s 才打印 Web URL、DSH 核心在首个插件加载前约 14s；
-      启动慢主要来自其他插件/核心，而非本插件（本插件排在 bundles 最后，所以启动界面最后显示的是它）。
-
 - **UI 交互优化（2026-12-23）**：任务面板新增「全部 / 进行中 / 已结束」筛选（带数量）；
   所有控制操作（含批量）有执行中状态、防重复提交，失败在面板顶部显示原因（不再静默吞错）；
   操作成功后立即合并返回的任务状态；单条任务可「取消 / 重试 / 导出 / 移除记录（保留文件）」，
@@ -215,7 +209,7 @@
 - **P2 ED2K detect 文案**：内核 `detect` 对 `ed2k://`、`.meta4` 不再报 "not implemented yet"（内核 0.5.5）。
 - **Metalink**：支持 RFC 5854 `<files><file/></files>` 包裹（内核 0.5.5）。
 - 自带 linux-arm64 内核更新到 **0.5.5**。
-- 文档：README 速度数据换成 2026-12-20 复核结果（本地 512MB：插件 51.5 / 内核 64.9 MB/s；公网 92MB 10.6–23.5 MB/s；瞬时峰值 ≠ 平均），新增「安全」章节。
+- 文档：README 速度数据换成 2026-12-20 复核结果（回环 512MB：插件 51.5 / 内核 64.9 MB/s；公网 92MB 10.6–23.5 MB/s；瞬时峰值 ≠ 平均），新增「安全」章节。
 - 测试：插件 16 个用例（新增安全用例 + 内核 pin URL 用例）；内核 42 个（新增 4 个）。
 
 ## [0.5.5] - 2026-12-19
@@ -244,7 +238,7 @@
 
 ## [0.5.2] - 2026-12-19
 
-- **修复（由 GLM-5.4 云端评审发现）**：`resolveRustTool()` 的插件根目录算错——`path.dirname(new URL(import.meta.url).pathname)` 多退了一级目录（去指向 `/root/bin`），
+- **修复（由 GLM-5.4 云端评审发现）**：`resolveRustTool()` 的插件根目录算错——`path.dirname(new URL(import.meta.url).pathname)` 多退了一级目录，
   且 `URL.pathname` 在 Windows 上带前导斜杠 → 自带的 `bin/<os>-<arch>/dsh-dl-rs` 永远加载不到，
   `chunk_download_probe` 静默回退 Go `detect`、`chunk_download_verify` 直接报「找不到 Rust 工具」。
   现在改用 `fileURLToPath(import.meta.url)` 取插件根，并增加 `rust/target/release/dsh-dl-rs` 候选。测试已验证：移走 `rust/target` 后 Rust 工具用例仍通过。
@@ -254,7 +248,7 @@
 
 ## [0.5.1] - 2026-12-19
 
-- **自动获取 Go 内核**：本机/插件自带找不到 `dsh-dl` 时，自动从 [dsh-dl-kernel](https://github.com/CXk253-chenxing/dsh-dl-kernel)
+- **自动获取 Go 内核**：插件自带或缓存中找不到 `dsh-dl` 时，自动从 [dsh-dl-kernel](https://github.com/CXk253-chenxing/dsh-dl-kernel)
   的 GitHub Release（`releases/latest/download/dsh-dl-<os>-<arch>`）下载当前平台二进制，校验大小、加可执行位后缓存到
   `~/.dsh/chunk-download/bin/<platform>/dsh-dl`，之后直接复用；优先顺序：config `kernel` → `DSH_DL_KERNEL` → 插件自带
   `bin/<os>-<arch>/` → 缓存 → 自动下载。支持 `linux-arm64` / `linux-amd64` / `darwin-arm64` / `darwin-amd64` / `windows-amd64`；
@@ -282,13 +276,13 @@
   `maxBandwidth` `httpMode` `export` `waitMs`；批量上限 50）；`chunk_download_control` 新增 `limit`（全局限速）；
   新增 `chunk_download_probe` / `chunk_download_verify`；`chunk_download_wait` 保留。
 - **移除**：`ifExists` / `force` / 同链接复用 / `deleteOnMismatch`（内核同名自动改名，不覆盖）。
-- **通知/导出**：改用 3091 设备桥（`/root/.dsh/.bridge_headers`）；完成/失败通知手机通知栏、`export` 落 `Download/DeepSeekHarness`。
+- **通知/导出**：改用设备桥（凭据头文件通过 `bridgeHeadersFile` 配置）；完成/失败通知手机通知栏、`export` 落 `Download/DeepSeekHarness`。
 - **浏览器半身 `client.js` 重写**（只保留旧插件的样子，不引入花哨 UI）：
   工具栏进度条（动态进度 + 完成/失败通知）、会话标题栏胶囊、侧边栏「下载」入口、任务面板
   （暂停/继续/重试/取消/导出/清理已完成/全部暂停/全部恢复）。路由 `/chunk-download/tasks`、`/chunk-download/control` 不变。
 - **测试**：`node --test test/*.test.mjs`（8 个用例：插件注册/schema、端到端下载、批量、HTTP 路由、暂停续传、Rust probe/verify、
   客户端半身、render）；Rust `cargo test`（5 个）；Go 内核 38 个。
-- **文档**：README 精简重写（功能 / 速度 / 参考与致谢）；`docs/ROADMAP.md` 记录暂缓项。
+- **文档**：README 精简重写（功能 / 速度 / 参考与致谢）；文档记录暂缓项。
 - **许可证**：`AGPL-3.0-or-later` → **MIT**（新实现为从零重写，依赖均为宽松许可或 MPL 库依赖）。
 
 ## [0.4.1] - 2026-12-17
@@ -371,7 +365,7 @@
 
 - README 改为「手机端下载助手」开场，新增**适合谁**、**同类项目**、**界面示意**
 - 新增 [assets/ui-mock.svg](assets/ui-mock.svg)（界面示意，非截图）
-- 新增 [docs/publishing.md](docs/publishing.md)：npm 发布、awesome-dsh-plugin 目录 PR、GitHub Release 流程
+- 新增发布与分发说明：npm 发布、awesome-dsh-plugin 目录 PR、GitHub Release 流程
 - 新增 [docs/catalog-entry.yml](docs/catalog-entry.yml)：可直接提交的目录条目
 - 基准数据保持 2026-10-25 实测，不再复测（作者处于限速网络）
 
@@ -415,5 +409,5 @@
 - 系统提示词注入：让 Agent 默认优先用本插件而不是 `curl`
 - 跨平台：Linux / macOS / Windows（Node ≥20）；Windows 覆盖同名目标文件前先删除
 - 桌面端无设备桥时自动跳过导出，不影响下载
-- 测试：16 个用例（引擎 13 + 插件层 3），全部使用本地 HTTP 服务器
+- 测试：16 个用例（引擎 13 + 插件层 3），全部使用本地回环 HTTP 服务器
 - 基准脚本 `bench/speedup.mjs`：模拟单连接限速 CDN 量测加速比
