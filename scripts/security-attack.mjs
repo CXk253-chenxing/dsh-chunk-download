@@ -287,7 +287,7 @@ console.log(JSON.stringify({ url: 'https://example.com/x.bin', name: 'x.bin', he
   check('HTML 页面下载不静默成功（插件链路）', htmlTempOk, JSON.stringify(htmlTask).slice(0, 260))
 
   // 23. 私网/云元数据 SSRF 直接拒绝
-  const ssrfRun = await runCmd(BIN, ['fetch', 'http://169.254.169.254/latest/meta-data/', '--dir', path.join(root, 'ssrf-out'), '--state', path.join(root, 's-ssrf')])
+  const ssrfRun = await runCmd(BIN, ['fetch', 'http://169.254.169.254/latest/meta-data/', '--block-private', '--dir', path.join(root, 'ssrf-out'), '--state', path.join(root, 's-ssrf')])
   check('SSRF 拒绝云元数据/内网地址', ssrfRun.code !== 0 && /SSRF/.test(ssrfRun.stderr + ssrfRun.stdout), `code=${ssrfRun.code} out=${(ssrfRun.stderr + ssrfRun.stdout).slice(0, 200)}`)
 
   // 24. 白名单空值 fail-closed

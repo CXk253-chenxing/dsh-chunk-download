@@ -41,7 +41,7 @@ try {
     const startedAt = Date.now()
     const added = await client.request({
       op: 'add', urls: [url],
-      options: { dir, connections, minSegmentSize: 512 * 1024 },
+      options: { dir, connections, minSegmentSize: 512 * 1024, retries: 3 },
     }, 60000)
     if (added.ev !== 'added') throw new Error(`创建任务失败：${added.message || added.ev}`)
     const id = added.id ?? added.ids?.[0]

@@ -114,7 +114,9 @@ function resolveOptions(config = {}) {
     allowedDirRoots: list('allowedDirRoots'),
     // 安全：允许作为本地 .torrent/.meta4 源路径的目录根（留空 = 同 allowedDirRoots）
     allowedLocalRoots: list('allowedLocalRoots'),
-    // 安全：允许访问内网/回环/链路本地地址（默认 false，防 SSRF；局域网下载可显式开启）
+    // 安全：SSRF 防护默认关闭（默认允许访问内网/回环）；blockPrivateNetwork=true 时启用防护
+    blockPrivateNetwork: config.blockPrivateNetwork === true,
+    // 安全：启用 SSRF 防护时显式允许访问内网/回环/链路本地地址
     allowPrivateNetwork: config.allowPrivateNetwork === true,
     // 安全：允许下载 HTML 页面（默认 false，避免把分享页/错误页当文件）
     allowHTML: config.allowHTML === true,
@@ -281,6 +283,7 @@ export function apply(ctx, config = {}) {
   for (const host of options.overseasHosts) serveArgs.push('--overseas-host', host)
   for (const ext of options.extensions) serveArgs.push('--extension', ext)
   if (options.allowPrivateNetwork) serveArgs.push('--allow-private')
+  if (options.blockPrivateNetwork) serveArgs.push('--block-private')
 
   /** 运行期状态（内核事件/列表的缓存 + 插件级隐藏/导出记录）。 */
   const state = {
@@ -990,6 +993,7 @@ export function apply(ctx, config = {}) {
       githubMirror: str(input.githubMirror) || options.githubMirror || undefined,
       githubMirrorAuto: bool(input.githubMirrorAuto) ?? (options.githubMirrorAuto ? true : undefined),
       muxMode: enumOf(input.muxMode ?? options.muxMode, ['auto', 'purego', 'ffmpeg', 'none']),
+      blockPrivateNetwork: bool(input.blockPrivateNetwork) ?? (options.blockPrivateNetwork ? true : undefined),
       allowPrivateNetwork: bool(input.allowPrivateNetwork) ?? (options.allowPrivateNetwork ? true : undefined),
       allowHTML: bool(input.allowHTML) ?? (options.allowHTML ? true : undefined),
     }
@@ -1561,7 +1565,8 @@ export function apply(ctx, config = {}) {
     sshHostKey: { type: 'string', description: 'SFTP 主机公钥（authorized_keys 行或 SHA256 指纹；不填则用 known_hosts 校验）' },
     sshKnownHosts: { type: 'string', description: 'SFTP known_hosts 路径（默认 ~/.ssh/known_hosts）' },
     sshInsecureIgnoreHostKey: { type: 'boolean', description: '不推荐：显式关闭 SFTP 主机密钥校验（仅测试/受控环境）' },
-    allowPrivateNetwork: { type: 'boolean', description: '允许访问内网/回环/链路本地地址（默认 false：SSRF 防护拒绝私网；局域网下载/测试再显式开启）' },
+    blockPrivateNetwork: { type: 'boolean', description: '启用 SSRF 防护：阻止访问内网/回环/链路本地/云元数据（默认 false：默认允许）' },
+    allowPrivateNetwork: { type: 'boolean', description: '启用 SSRF 防护时显式允许访问内网/回环/链路本地地址（默认 false；未启用防护时无需设置）' },
     allowHTML: { type: 'boolean', description: '允许下载返回 HTML 的页面（默认 false：分享页/错误页 HTML 会被拒绝；URL 以 .html/.htm 结尾视为明确要网页）' },
     resolver: { type: 'string', enum: ['auto', 'ytdlp', 'js', 'command', 'none'], description: '解析器：auto（默认，仅视频页/播放列表/网盘链接自动调 yt-dlp）/ ytdlp / js（node 脚本）/ command（自定义可执行文件）/ none' },
     resolverPath: { type: 'string', description: 'yt-dlp 可执行文件路径（默认从 PATH 找）' },
@@ -1841,7 +1846,8 @@ export function apply(ctx, config = {}) {
         excludePattern: { type: 'array', items: { type: 'string' }, description: '排除通配' },
         ftpsInsecure: { type: 'boolean', description: 'FTPS/FTPES 跳过证书校验' },
         headers: { type: 'object', additionalProperties: true, description: '请求头（解析页面时使用）' },
-        allowPrivateNetwork: { type: 'boolean', description: '允许解析时访问内网/回环地址（默认 false：SSRF 防护）' },
+        blockPrivateNetwork: { type: 'boolean', description: '启用 SSRF 防护：阻止解析时访问内网/回环/云元数据（默认 false：默认允许）' },
+        allowPrivateNetwork: { type: 'boolean', description: '启用 SSRF 防护时显式允许解析时访问内网/回环地址（默认 false）' },
       },
       required: ['url'],
       additionalProperties: false,

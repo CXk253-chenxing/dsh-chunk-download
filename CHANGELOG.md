@@ -26,8 +26,7 @@
     内核探测到 HTML 分享页/错误页时任务明确失败并提示「需要 yt-dlp 或解析脚本」（`allowHTML` 显式放行；`.html/.htm` 链接视为用户明确要网页）。
   - **Content-Disposition 文件名解码**：支持 `filename*=ISO-8859-1''...`（UTF-8/Latin-1/CP1252）与 MIME encoded-word（`=?UTF-8?B?...?=` / `Q`）。
   - **单流 gzip 解压**：服务器无视 `Accept-Encoding: identity` 返回 `Content-Encoding: gzip` 时正确解压（进度/总大小按解压后）。
-  - **SSRF 防护**：默认拒绝私网/回环/链路本地/云元数据（含重定向目标、HLS/DASH 分片、Metalink 镜像；DNS 重绑定通过安全拨号检查）；
-    `allowPrivateNetwork` / `--allow-private` 显式放行（回环源任务自身默认允许回环）；`TTS_ALLOW_PRIVATE_NETWORK=1` 供测试。
+  - **SSRF 防护（默认关闭，可按需启用）**：默认允许访问内网/回环；`blockPrivateNetwork`（设置 / 选项 / `--block-private` / `TTS_BLOCK_PRIVATE_NETWORK=1`）启用后拒绝私网/回环/链路本地/云元数据/CGNAT（含重定向目标、HLS/DASH 分片、Metalink 镜像；DNS 重绑定通过安全拨号检查）；启用后 `allowPrivateNetwork` / `--allow-private` 显式放行（回环源任务自身默认允许回环）；`TTS_ALLOW_PRIVATE_NETWORK=1` 供测试。
   - **白名单 fail-closed**：`allowedDirRoots`/`allowedLocalRoots` 显式配置含空项或非数组时直接拒绝启动；内核 `--allow-dir` 全空/非法也启动失败。
   - **版本兼容检查**：内核新增 NDJSON `version` op（`version/api/minPlugin`），插件启动时握手并告警不兼容/旧内核；
     下载内核要求任何来源都必须能自报版本，配合 `SHA256SUMS` fail-closed（自定义 `kernelDownloadBase` 也校验）。

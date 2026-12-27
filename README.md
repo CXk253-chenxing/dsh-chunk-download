@@ -28,7 +28,7 @@
 - **下载后处理**：`autoExtract`（zip/7z/rar/tar*，防 Zip Slip/符号链接）、`extractDir`/`extractDelete`、`category`/`autoClassify`、`postScript`（文件路径作 argv[1] + `TTS_*` 环境变量，不经 shell）、`webhooks`。
 - **BT 管理**：`trackers[]`、`trackerSubscriptions[]`（文本/JSON/bencode 自动拉取合并）、`autoSeed`、`seedOnly`、`chunk_download_bt` 与 `chunk_download_status` 的 peer/分片/流量统计。
 - **界面**：工具栏进度条 + 完成提示、会话标题栏进度胶囊、侧边栏入口、任务面板（暂停/继续/重试/取消/导出/清理已完成/全局限速）；多任务显示总进度；`export` 可把文件送到手机 `Download/DeepSeekHarness`。
-- **运行时开关**：`tts-kernel config` 与 MCP `config` 支持 `get/set/unset/toggle/reset`，覆盖 `allowPrivateNetwork`、`allowHTML`、`maxConcurrent`、`globalRate`、`hostLimit`、`connections`、`minSegmentSize`、`httpMode`、`muxMode`、`proxy`、`autoProxy`、`resolver`、`jsRuntime`、`githubMirrorAuto`、`verifyResume`、`fsync`、`autoExtract`、`autoClassify`、`autoSeed`、`btUpload`、`ftpsInsecure`、`autoMirror`、`githubMirror`、`category`。
+- **运行时开关**：`tts-kernel config` 与 MCP `config` 支持 `get/set/unset/toggle/reset`，覆盖 `allowPrivateNetwork`、`blockPrivateNetwork`、`allowHTML`、`maxConcurrent`、`globalRate`、`hostLimit`、`connections`、`minSegmentSize`、`httpMode`、`muxMode`、`proxy`、`autoProxy`、`resolver`、`jsRuntime`、`githubMirrorAuto`、`verifyResume`、`fsync`、`autoExtract`、`autoClassify`、`autoSeed`、`btUpload`、`ftpsInsecure`、`autoMirror`、`githubMirror`、`category`。
 - **内核入口**：`tts-kernel serve`（NDJSON over stdio，插件用）/ `tts-kernel mcp`（MCP stdio）/ `tts-kernel rpc`（aria2 JSON-RPC 兼容，独立进程）；插件可用 `chunk_download_rpc` 让 serve 进程内按需启动 aria2 端点（默认 `127.0.0.1:6800`，非回环监听必须带 secret）。
 
 ## 工具
@@ -78,7 +78,7 @@ node bench/real.mjs <url> --conn 1,4,8,16        # 真实网络：对比不同�
 
 ## 安全
 
-- **SSRF 防护**：默认拒绝私网/回环/链路本地/云元数据/CGNAT 目标，覆盖重定向、HLS/DASH 分片、Metalink 镜像；拨号按解析 IP 防 DNS 重绑定；回环源任务自身允许回环；`allowPrivateNetwork: true` / `--allow-private` 显式放行。
+- **SSRF 防护（默认关闭）**：默认允许访问内网/回环（局域网 NAS、split-DNS 域名、解析器返回的内网地址都能正常下载）；`blockPrivateNetwork: true` / `--block-private` / `TTS_BLOCK_PRIVATE_NETWORK=1` 启用后拒绝私网/回环/链路本地/云元数据/CGNAT 目标，覆盖重定向、HLS/DASH 分片、Metalink 镜像；拨号按解析 IP 防 DNS 重绑定；启用后可用 `allowPrivateNetwork: true` / `--allow-private` 显式放行（回环源任务默认允许回环）。
 - **HTML/分享页防误下**：已知网盘/视频分享页未安装解析器且探测到 HTML 时任务明确失败并提示需要解析器；`allowHTML` 显式放行；`.html/.htm` 链接视为用户明确要网页。
 - **文件名与路径**：`filename` 只接受纯文件名（拒绝路径分隔符、`..`、控制字符、Windows 非法字符与保留设备名）；`dir`、`verify path`、`export`、`remove` 删除路径都受 `allowedDirRoots` 约束，realpath 校验；写入前拒绝符号链接。
 - **白名单 fail-closed**：`allowedDirRoots` / `allowedLocalRoots` 显式配置含空项/非合法值/全部失效时拒绝启动；内核 `--allow-dir` 同样 fail-closed。

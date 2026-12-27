@@ -311,7 +311,7 @@ npm run pack:plugin    # 生成 dsh-chunk-download-<version>.tgz
 3. **回执错配**：内核部分失败多回一行或超时后迟到回执，FIFO 会错配给后续请求。现在请求带 `rid`，内核回显，客户端按 `rid` 精确匹配；旧内核拒绝 `rid` 时回退 FIFO 并重发。
 4. **长操作阻塞**：`add`/`resolve` 在途时后续请求会排队；`LONG_OPS` 会顺延超时，避免无谓失败。内核侧 `add`/`resolve`/`remove` 用 goroutine 并发处理。
 5. **白名单失效开放**：`allowedDirRoots` / `allowedLocalRoots` 过滤为空后回退默认根集是危险的；现在显式配置含空项/非数组/全部失效直接抛错，`withinRoots` 空数组返回 false；内核 `--allow-dir` 同样 fail-closed。
-6. **选项白名单漏一处**：`allowPrivateNetwork` / `allowHTML` 必须同时出现在 `engine.Options`、内核 `main.go` 的 `optionsAllowedFields`、插件 `buildOptions`；漏一处会被 NDJSON 拒绝。
+6. **选项白名单漏一处**：`blockPrivateNetwork` / `allowPrivateNetwork` / `allowHTML` 必须同时出现在 `engine.Options`、内核 `main.go` 的 `optionsAllowedFields`、插件 `buildOptions`；漏一处会被 NDJSON 拒绝。
 7. **内核供应链**：下载内核必须先校验 `SHA256SUMS` 再执行；摘要缺失/不匹配默认拒绝（`allowUnverifiedKernel` 显式放行）；缓存目录的 `.sha256` 边车要复核；自定义 `kernelDownloadBase` 也要校验。下载后必须能执行 `version` 并自报版本。
 8. **Node 安装校验**：`SHASUMS256.txt` 先取同镜像、再取官方源；都拿不到默认拒绝（`allowUnverifiedNode` 放行）；`node.json` 同步落盘避免异步竞态。
 9. **Rust probe 请求头进 argv**：`ps` 可见 Cookie / Authorization；改 `--header-stdin`，由插件通过 stdin 传入。`decrypt` 的密钥/IV 同样只走环境变量。

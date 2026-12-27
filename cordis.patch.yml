@@ -16,7 +16,9 @@
         allowedDirRoots: []
         # 允许作为本地 .torrent/.meta4 源路径的目录根（留空 = 同 allowedDirRoots）
         allowedLocalRoots: []
-        # 安全：允许访问内网/回环/链路本地地址（默认 false，SSRF 防护；局域网下载再显式开启）
+        # 安全：SSRF 防护默认关闭（默认允许访问内网/回环）；设为 true 才启用防护
+        blockPrivateNetwork: false
+        # 安全：启用 SSRF 防护时显式允许访问内网/回环/链路本地地址
         allowPrivateNetwork: false
         # 安全：允许下载 HTML 响应（默认 false，避免把分享页/错误页当文件；.html/.htm 链接除外）
         allowHTML: false
