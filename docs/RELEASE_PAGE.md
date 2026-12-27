@@ -44,7 +44,7 @@
 仓库提供两个可复现脚本：
 
 ```bash
-node bench/speedup.mjs 4                         # 本地限速模拟：单连接 256KB/s，对比 1 与 8 连接
+node bench/speedup.mjs 4                         # 限速模拟：单连接 256KB/s，对比 1 与 8 连接
 node bench/real.mjs <url> --conn 1,4,8,16        # 真实网络：对比不同连接数
 ```
 
@@ -76,14 +76,14 @@ node bench/real.mjs <url> --conn 1,4,8,16        # 真实网络：对比不同�
 npm run check                         # JS 语法检查
 npm test                              # 插件/内核客户端/客户端逻辑/UI 渲染
 node scripts/security-attack.mjs      # 24 项安全回归
-node bench/speedup.mjs 4              # 本地限速加速基准
+node bench/speedup.mjs 4              # 限速加速基准
 node bench/real.mjs <url> --conn 1,4,8,16
 
 cd rust && cargo test --release && cargo clippy --release
 cd tts-kernel && go vet ./... && go test -count=1 ./...
 ```
 
-- `npm test` 使用本地 HTTP 文件服务器，不访问外网；未安装 React 时 UI 渲染用例跳过。
+- `npm test` 使用回环 HTTP 文件服务器，不访问外网；未安装 React 时 UI 渲染用例跳过。
 - 内核测试包含各协议与 NDJSON/aria2 e2e；ED2K 真实网络用例需 `DSH_E2E_ED2K_LINK`，未设置时跳过。
 - 测试结果与基准数据随环境变化；发布前以当前仓库输出为准。
 

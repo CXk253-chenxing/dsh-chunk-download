@@ -62,7 +62,7 @@
 ## Speed
 
 ```bash
-node bench/speedup.mjs 4                         # local throttled simulation: 256KB/s per connection, 1 vs 8 connections
+node bench/speedup.mjs 4                         # throttled simulation: 256KB/s per connection, 1 vs 8 connections
 node bench/real.mjs <url> --conn 1,4,8,16        # real network: compare connection counts
 ```
 
@@ -100,7 +100,7 @@ cd rust && cargo test --release && cargo clippy --release
 cd tts-kernel && go vet ./... && go test -count=1 ./...
 ```
 
-- `npm test` uses a local HTTP file server and does not access the internet; the UI render case is skipped when React is not installed.
+- `npm test` uses a loopback HTTP file server and does not access the internet; the UI render case is skipped when React is not installed.
 - Kernel tests include protocol and NDJSON/aria2 e2e; the real-network ED2K case requires `DSH_E2E_ED2K_LINK` and is skipped otherwise.
 - Test and benchmark numbers vary by environment; use the current repository output before a release.
 
