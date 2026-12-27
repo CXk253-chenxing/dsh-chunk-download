@@ -97,6 +97,12 @@ cd tts-kernel && go vet ./... && go test -count=1 ./...
 - [reqwest](https://github.com/seanmonstar/reqwest)、RustCrypto（md-5 / sha1 / sha2）— Rust 工具
 - DEEPSEEK_HARNESS / DSH — 插件机制、UI 槽位与主题
 
+## 附件
+
+- `dsh-chunk-download-0.6.0.tgz` — 常规包（内置 `linux-arm64` 与 `android-arm64` 内核/Rust 工具）
+- `dsh-chunk-download-0.6.0-full.tar.gz` — 全平台离线包（全部平台内核 + `linux-arm64` / `linux-x64` / `android-arm64` Rust 工具）
+- `SHA256SUMS` — 上述附件的 SHA-256
+
 ## 许可
 
 **MIT**。Go 内核、Rust 工具、宿主与界面均为重写代码；依赖库保持各自许可（MIT / Apache-2.0 / BSD，`anacrolix/torrent` 为 MPL-2.0 库依赖）。
