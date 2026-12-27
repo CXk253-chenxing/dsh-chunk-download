@@ -129,7 +129,7 @@
 - 测试：`npm test`（`node --test test/plugin.test.mjs test/kernel.test.mjs test/client.test.mjs test/render.test.mjs`）
 - 打包：`npm run pack:plugin` → `dsh-chunk-download-0.6.0.tgz`（排除 `.git`、`rust/target`、`node_modules`、`*.tgz`；包含 `bin`、`rust` 源码）
 - npm 发布准备（可选，暂未发布）：`package.json` 的 `files` 已整理为 `index.js/client.js/lib/locale/icon.svg/cordis.patch.yml/README*/CHANGELOG.md/LICENSE/docs/assets/bin/rust/src/Cargo.toml/Cargo.lock`，
-  不含 `rust/target`；`npm pack --dry-run` 当前 32 files、约 27.3MB tarball / 72.8MB 解包；凭证在本机 `/root/.npmrc`（不回显，发布时 `npm whoami` 验证）。
+  不含 `rust/target`；`npm pack --dry-run` 当前 32 files、约 27.9MB tarball / 74.1MB 解包；凭证在本机 `/root/.npmrc`（不回显，发布时 `npm whoami` 验证）。
 - Rust 工具：
   ```bash
   cd rust && cargo build --release                     # Linux host 原生

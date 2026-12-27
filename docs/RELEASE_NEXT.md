@@ -164,7 +164,7 @@ npm run pack:plugin
 - 已修正 `package.json` 的 `files`，确保 npm 包包含运行时必需文件且不含 `rust/target`：
   - 包含：`index.js`、`client.js`、`lib/*.js`、`locale/*.json`、`icon.svg`、`cordis.patch.yml`、`README*.md`、`CHANGELOG.md`、`LICENSE`、`docs/*.md`、`docs/*.yml`、`assets/*.svg`、`bin`、`rust/src`、`rust/Cargo.toml`、`rust/Cargo.lock`
   - 排除：`rust/target`（否则包会多 180MB+）、`.git`、`node_modules`、`*.tgz`
-- 当前本地 `npm pack --dry-run --json` 结果：32 files，包大小约 27.3MB，解包约 72.8MB（含 linux-arm64 + android-arm64 内核与 Rust 工具）。
+- 当前本地 `npm pack --dry-run --json` 结果：32 files，包大小约 27.9MB，解包约 74.1MB（含 linux-arm64 + android-arm64 内核与 Rust 工具）。
 - 全平台离线包（本地已生成）：`dist/dsh-chunk-download-0.6.0-full.tar.gz`，约 98MB；从常规 npm 包叠加 linux-x64/linux-x86/darwin-arm64/darwin-x64/win32-x64/win32-x86 内核与 linux-x64 Rust 工具生成。
 - 不要用 `npm publish` 代替 GitHub Release：先发内核 GitHub Release（含 Android 资产与 `SHA256SUMS`），再发插件 npm/GitHub Release。
 - 发布命令（届时才执行）：`npm pack --dry-run` → `npm publish`（`prepublishOnly` 会自动跑 `npm test`）→ `npm view dsh-chunk-download version` / `npm i -g dsh-chunk-download` 验证。
