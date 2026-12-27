@@ -57,7 +57,7 @@
 
 - Runtime needs only Node.js >= 20; no Go/Rust/Cargo toolchain required.
 - **The plugin package no longer bundles the Go kernel**: on first use it checks the local cache (`<stateDir>/bin/<platform>/tts-kernel`, default `~/.dsh/chunk-download/bin/<platform>/tts-kernel`); when missing or incompatible it downloads the matching binary for `kernelVersion` from [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases), verifies `SHA256SUMS`, caches it, and notifies the user through the device bridge once the download finishes (`notifyOnKernelDownload`, on by default). Override with `kernel` / `TTS_KERNEL` / `kernelDownloadBase`.
-- Rust tools are still bundled as `bin/<platform>/dsh-dl-rs` (regular package: `linux-arm64` / `android-arm64`; the full offline package also has `linux-x64` and every platform kernel for offline use).
+- Rust tools are still bundled as `bin/<platform>/dsh-dl-rs` (regular package: `linux-arm64` / `android-arm64` / `win32-x64` / `win32-x86`; the full offline package also has `linux-x64` and every platform kernel for offline use).
 
 ## Speed
 

@@ -83,7 +83,7 @@
 | `win32-x64` / `win32-x86` | `tts-kernel-windows-amd64.exe` / `tts-kernel-windows-386.exe` |
 | `android-arm64` | `tts-kernel-android-arm64` |
 
-常规 npm 包**不再内置 Go 内核**：`bin/` 里只有 Rust 工具 `bin/<platform>/dsh-dl-rs`（当前支持 `linux-arm64`、`linux-x64`、`android-arm64`）。内核来源顺序：`kernel` / `TTS_KERNEL` → 离线包内置 `bin/<platform>/tts-kernel`（仅 `-full.tar.gz`）→ 缓存 `<stateDir>/bin/<platform>/tts-kernel` → 从 GitHub Release 下载（校验 `SHA256SUMS`）并缓存；下载完成后由插件通过设备桥通知（`notifyOnKernelDownload`）。全平台离线包包含全部平台内核与上述 Rust 工具。
+常规 npm 包**不再内置 Go 内核**：`bin/` 里只有 Rust 工具 `bin/<platform>/dsh-dl-rs`（当前已构建 `linux-arm64`、`linux-x64`、`android-arm64`、`win32-x64`、`win32-x86`；`darwin-arm64` / `darwin-x64` 见 [3.2](#32-macos-交叉编译darwin-arm64--darwin-x64)）。内核来源顺序：`kernel` / `TTS_KERNEL` → 离线包内置 `bin/<platform>/tts-kernel`（仅 `-full.tar.gz`）→ 缓存 `<stateDir>/bin/<platform>/tts-kernel` → 从 GitHub Release 下载（校验 `SHA256SUMS`）并缓存；下载完成后由插件通过设备桥通知（`notifyOnKernelDownload`）。全平台离线包包含全部平台内核与上述 Rust 工具。
 
 ## 3. 第 1 层：Rust 工具（`dsh-dl-rs`）
 
@@ -238,7 +238,7 @@ Android（必须 CGO / bionic DNS；需要 Android NDK）：
 
 ## 5. 第 3 层：插件内置二进制
 
-- 常规 npm 包**不内置内核**，只带 Rust 工具：`bin/linux-arm64/dsh-dl-rs`、`bin/android-arm64/dsh-dl-rs`；`bin/linux-x64/dsh-dl-rs` 用于全平台包。
+- 常规 npm 包**不内置内核**，只带 Rust 工具：`bin/linux-arm64/dsh-dl-rs`、`bin/android-arm64/dsh-dl-rs`、`bin/win32-x64/dsh-dl-rs.exe`、`bin/win32-x86/dsh-dl-rs.exe`；`bin/linux-x64/dsh-dl-rs` 用于全平台包。
 - 全平台离线包（`-full.tar.gz`）在常规包基础上补齐各平台内核 `bin/<platform>/tts-kernel`（见 [6](#6-第-4-层插件本体与打包)）。
 - **改了 Rust 源码，必须重建对应平台二进制**；只改 JS 不需要重建二进制。
 - 内核不随常规包发布：改了内核要按 [4](#4-第-2-层go-内核tts-kernel) 重建并发布到内核 Release（含 `SHA256SUMS`），插件首次需要时会自动下载。

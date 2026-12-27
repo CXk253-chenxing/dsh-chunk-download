@@ -104,7 +104,7 @@ cd tts-kernel && go vet ./... && go test -count=1 ./...
 
 ## 附件
 
-- `dsh-chunk-download-0.6.0.tgz` — 常规包（不内置内核；内置 `linux-arm64` 与 `android-arm64` Rust 工具；首次需要内核时按需下载）
+- `dsh-chunk-download-0.6.0.tgz` — 常规包（不内置内核；内置 `linux-arm64` / `android-arm64` / `win32-x64` / `win32-x86` Rust 工具；首次需要内核时按需下载）
 - `dsh-chunk-download-0.6.0-full.tar.gz` — 全平台离线包（全部平台内核 + `linux-arm64` / `linux-x64` / `android-arm64` Rust 工具）
 - `SHA256SUMS` — 上述附件的 SHA-256
 
