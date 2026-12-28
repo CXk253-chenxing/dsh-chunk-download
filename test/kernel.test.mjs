@@ -30,7 +30,8 @@ function fakeKernelScript(version) {
   return Buffer.concat([Buffer.from(head), Buffer.alloc(1024 * 1024 + 64, 0x23)])
 }
 
-test('ensureKernelBinary：本地没有 → 从 Release 下载 → 缓存复用', async () => {
+test('ensureKernelBinary：本地没有 → 从 Release 下载 → 缓存复用', async (t) => {
+  if (process.platform === 'win32') return t.skip('假内核是 POSIX shebang 脚本，Windows 不能直接执行')
   const payload = fakeKernelScript('0.6.0') // >1MB 且是可执行脚本（能响应 version）
   const sum = createHash('sha256').update(payload).digest('hex')
   const server = await startFileServer({ payload })
@@ -153,7 +154,8 @@ test('platformKey：x86（ia32）平台键为 linux-x86 / win32-x86（不再误�
   assert.equal(platformKey('android', 'arm64'), 'android-arm64')
 })
 
-test('ensureKernelBinary：默认按 kernelVersion pin 下载（releases/download/<ver>/<asset>）', async () => {
+test('ensureKernelBinary：默认按 kernelVersion pin 下载（releases/download/<ver>/<asset>）', async (t) => {
+  if (process.platform === 'win32') return t.skip('假内核是 POSIX shebang 脚本，Windows 不能直接执行')
   const root = await makeTempDir()
   const stateDir = path.join(root, 'state')
   const buf = fakeKernelScript('9.9.9')
@@ -197,7 +199,8 @@ test('内核版本兼容：同主版本（0.x 同次版本）即兼容，不要�
   assert.equal(isKernelVersionCompatible('', 'v0.6.0'), false)
 })
 
-test('ensureKernelBinary：找到兼容内核就复用（同系列非破坏性更新），不兼容则跳过重新获取', async () => {
+test('ensureKernelBinary：找到兼容内核就复用（同系列非破坏性更新），不兼容则跳过重新获取', async (t) => {
+  if (process.platform === 'win32') return t.skip('假内核是 POSIX shebang 脚本，Windows 不能直接执行')
   const root = await makeTempDir()
   const mk = async (name, version) => {
     const p = path.join(root, name)
@@ -396,7 +399,8 @@ test('KernelClient：旧内核拒绝 rid 时自动回退为不带 rid 重发', a
   }
 })
 
-test('ensureKernelBinary：版本探测异步执行，不阻塞事件循环（启动卡顿回归）', async () => {
+test('ensureKernelBinary：版本探测异步执行，不阻塞事件循环（启动卡顿回归）', async (t) => {
+  if (process.platform === 'win32') return t.skip('假内核是 POSIX shebang 脚本，Windows 不能直接执行')
   const root = await makeTempDir()
   const bin = path.join(root, 'slow-kernel')
   // 模拟「exec 慢」的内核：1s 后才报版本。若用 spawnSync，整个事件循环会被冻结 1s
@@ -443,7 +447,8 @@ test('ensureKernelBinary：自带内核缺少可执行位时自动补权限，�
   }
 })
 
-test('ensureKernelBinary：SHA256SUMS 缺失/不匹配默认 fail-closed（发布摘要校验）', async () => {
+test('ensureKernelBinary：SHA256SUMS 缺失/不匹配默认 fail-closed（发布摘要校验）', async (t) => {
+  if (process.platform === 'win32') return t.skip('假内核是 POSIX shebang 脚本，Windows 不能直接执行')
   const root = await makeTempDir()
   const buf = fakeKernelScript('0.6.0')
   const wrong = '0'.repeat(64)
