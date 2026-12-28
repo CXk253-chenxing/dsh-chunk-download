@@ -32,7 +32,8 @@ const stateDir = path.join(root, 'state')
 const { binary, source } = await ensureKernelBinary({ stateDir })
 if (!binary) throw new Error('找不到 Go 内核：设置 TTS_KERNEL 或先安装插件内置内核')
 console.log(`内核: ${binary} (${source || '?'})`)
-const client = new KernelClient({ binary, stateDir, log: (level, msg) => console.log(`[kernel:${level}] ${msg}`) })
+const maxConn = Math.max(...connList, 32)
+const client = new KernelClient({ binary, stateDir, args: ['--host-limit', String(maxConn)], log: (level, msg) => console.log(`[kernel:${level}] ${msg}`) })
 client.start()
 try {
   for (const connections of connList) {
