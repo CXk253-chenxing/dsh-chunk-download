@@ -2,10 +2,11 @@
 
 版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)；本项目处于 `0.x`，接口仍可能调整。
 
-## [0.6.0] - 2026-12-21
+## [0.6.0] - 2026-12-29
 
 跨度较大的一次更新（NDJSON 协议不变，插件仍走 NDJSON over stdio）：
 
+- **发布包与验证（2026-12-29）**：GitHub Release 发布三个包——无内核 `dsh-chunk-download-0.6.0.tgz`、Linux arm64 内核包 `dsh-chunk-download-0.6.0-linux-arm64-kernel.tar.gz`、Windows x86 内核包 `dsh-chunk-download-0.6.0-win32-x86-kernel.tar.gz`；npm 只发布无内核插件包。三种包都带 `linux-arm64` / `linux-x64` / `android-arm64` / `win32-x64` / `win32-x86` Rust 工具。验证：插件 `npm test` **56/56**、安全回归 **24/24**、Rust **7/7** + clippy 0、内核 **145** 个测试全绿 + e2e **16/16**、本地限速基准 **7.32×**；公网 92.33MB 文件 Tuna 48 连接 17.24MB/s、Aliyun 32 连接 9.65MB/s（2026-12-28 同环境峰值 45.73 / 31.72MB/s）。
 - **0.6.0 补强（2026-12-25，内核优先）**：
   - **启动优化（2026-12-26）**：插件 apply **不再主动启动内核**；**UI 轮询（`/chunk-download/tasks`）也绝不拉起内核**，未启动时读取 `stateDir/plugin/tasks-cache.json` 的落盘快照。只有首次工具调用或显式控制操作才启动内核；版本探测异步执行，不阻塞宿主事件循环。
   - **HTTP 分片读路径优化**：`readSegment` / `downloadSingle` 的读缓冲从 64KiB 提到 256KiB（每个连接常驻 256KiB，默认 16 连接约 4MiB），每次读块的 `read`/`WriteAt` 系统调用降到 1/4；不限速时令牌桶走无锁快路径（`Limiter.rateAtomic`），不再每块抢两次互斥锁；进度按 1MiB 或 100ms 批量落账，完成标记与最后一批进度同锁提交（work-stealing 缩小 End 时按新的 SegmentTotal 截断），避免高带宽/弱设备/proot 下的锁竞争与 syscall 开销。
@@ -18,7 +19,7 @@
     - **BT / ED2K**：BT 单种连接 50→80、半开连接 25→40、未验证缓冲 64→128MiB、拨号速率 10→50/s；ED2K 会话连接 20→50、peer 池 100→300、每秒连接 10→20。
   - **CLI / MCP 运行时开关（`tts-kernel config` / MCP `config` 工具）**：可查看/切换/持久化 `allowPrivateNetwork`、`allowHTML`、`maxConcurrent`、`globalRate`、`hostLimit`、`connections`、`minSegmentSize`、`httpMode`、`muxMode`、`proxy`、`autoProxy`、`resolver`、`jsRuntime`、`githubMirrorAuto`、`verifyResume`；支持 get/set/unset/toggle/reset（`--state` 可写在动作/参数前后任意位置），写入 `stateDir/settings.json`，并对新建任务生效（运行时限速/并发/hostLimit 立即生效）。另新增 `fsync`（默认 true；false 省一次最终刷盘）、`autoExtract`/`autoClassify`/`autoSeed`/`btUpload`/`ftpsInsecure`/`autoMirror`/`githubMirror`/`category` 开关；BT 增加 `btUpload` 选项（下载期间允许上传，默认仍纯下载）。HLS 直播分片改为直接流式写入 `.part`（去掉临时分片二次复制）。新增 `bench/real.mjs` 真实网络基准脚本（手动运行）。MCP 额外提供 `settings`、`chunk_download_config` 别名。
   - **Rust 工具补 Windows 预编译（2026-12-27）**：随包新增 `bin/win32-x64/dsh-dl-rs.exe` 与 `bin/win32-x86/dsh-dl-rs.exe`（PE32+ x86-64 / PE32 i386），Windows 上 `chunk_download_probe` / `chunk_download_verify` 不再回退。macOS（`darwin-arm64` / `darwin-x64`）暂无预编译 Rust 工具，可按 `docs/BUILDING.md` 3.2 自建；无 Rust 工具时 `probe` 回退 Go `detect`、`verify` 不可用、DASH 合并回退纯 Go/ffmpeg。
-  - **内核改为按需下载（2026-12-27）**：常规插件包不再内置 `tts-kernel`（只保留 Rust 工具）；首次需要内核时先检查本地缓存（`<stateDir>/bin/<platform>/tts-kernel`），缓存缺失或不兼容时按 `kernelVersion` 从 GitHub Release 下载并校验 `SHA256SUMS`，缓存后使用；下载完成后通过设备桥通知用户（`notifyOnKernelDownload`，默认开）。全平台离线包仍可选内置各平台内核。
+  - **内核改为按需下载（2026-12-27）**：无内核插件包不再内置 `tts-kernel`（只保留 Rust 工具）；首次需要内核时先检查本地缓存（`<stateDir>/bin/<platform>/tts-kernel`），缓存缺失或不兼容时按 `kernelVersion` 从 GitHub Release 下载并校验 `SHA256SUMS`，缓存后使用；下载完成后通过设备桥通知用户（`notifyOnKernelDownload`，默认开）。**2026-12-29 发布包拆分**：GitHub 发布无内核包、Linux arm64 内核包、Windows x86 内核包；npm 只发布无内核包；其余平台按需下载。
   - **aria2 RPC 按需启停（2026-12-27）**：插件新增 `chunk_download_rpc {action: start|status|stop, listen?, secret?}`，通过 NDJSON `rpc-start`/`rpc-status`/`rpc-stop` 在 serve 进程内启动/停止 aria2 JSON-RPC 兼容端点（默认 `127.0.0.1:6800`，`listen` 支持 `:0`）；内核 MCP 同步新增 `rpc` 工具（别名 `aria2`/`chunk_download_rpc`）。非回环监听强制要求 `secret`（fail-closed），回执只回 `secretSet` 不回显 secret；端点与插件下载共用同一引擎与任务。独立 `tts-kernel rpc` 子命令保留。
   - **DASH 流式合并（按大小自动选择，2026-12-27）**：`muxMode=auto` 按输入大小切换：< 8MiB 优先纯 Go `mp4ff`（省掉 spawn 进程开销，实测 0.5MB 输入快约 2×）；≥ 8MiB 优先 `dsh-dl-rs mux`（`mp4` crate；只保存 sample 元数据，峰值内存恒定约 3MB，纯 Go 在 42MB 输入实测多占约 70MB）；选定路径失败回退另一条内置路径，再回退 ffmpeg。插件通过 `TTS_RUST_TOOL` 把 Rust 工具路径传给内核。Rust 工具新增 `mux` 子命令（H.264 + AAC），Android/Linux 二进制已重建。
   - **Rust 工具 `dsh-dl-rs` 提速（2026-12-27）**：`opt-level` 由 `z` 改 3；aarch64（非 Windows）给 `sha2` 开 `asm` 特性（512MiB SHA-256：172 → 1013 MB/s）；AES-128 解密改为整块 `decrypt_blocks`（ARMv8 按 8 块指令级并行）+ 整段 CBC 异或 + 1MiB IO 缓冲（32MiB 分片 214 → 479 MB/s）。HLS 解密实测 Go 仍全面更快（4–48MiB 分片 Go 507–574 MB/s vs Rust 230–479 MB/s），因此保持统一 Go 流式。`asm` 只在 aarch64 且非 Windows 启用（`sha2-asm` 对 Windows / 32 位 ARM 是 `compile_error!`）。

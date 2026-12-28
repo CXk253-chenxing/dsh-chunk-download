@@ -56,8 +56,13 @@
 ## Install and run
 
 - Runtime needs only Node.js >= 20; no Go/Rust/Cargo toolchain required.
-- **The plugin package no longer bundles the Go kernel**: on first use it checks the local cache (`<stateDir>/bin/<platform>/tts-kernel`, default `~/.dsh/chunk-download/bin/<platform>/tts-kernel`); when missing or incompatible it downloads the matching binary for `kernelVersion` from [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases), verifies `SHA256SUMS`, caches it, and notifies the user through the device bridge once the download finishes (`notifyOnKernelDownload`, on by default). Override with `kernel` / `TTS_KERNEL` / `kernelDownloadBase`.
-- Rust tools are still bundled as `bin/<platform>/dsh-dl-rs` (regular package: `linux-arm64` / `android-arm64` / `win32-x64` / `win32-x86`; the full offline package also has `linux-x64` and every platform kernel for offline use).
+- **Three release packages** (GitHub Release / npm):
+  - `dsh-chunk-download-<version>.tgz` (same as the npm package): **no Go kernel**, only Rust tools; the kernel is downloaded on first use (default and recommended for most platforms).
+  - `dsh-chunk-download-<version>-linux-arm64-kernel.tar.gz`: bundles the **Linux arm64** kernel for offline use.
+  - `dsh-chunk-download-<version>-win32-x86-kernel.tar.gz`: bundles the **Windows x86 (32-bit)** kernel for offline use.
+  - Other platforms (Windows x64, Linux x64/386, macOS, Android) use the no-kernel package and download the matching kernel on first use; `kernel` / `TTS_KERNEL` can override it. npm publishes only the no-kernel plugin package; kernel binaries are obtained from GitHub Releases.
+- For the no-kernel package, first use checks the local cache (`<stateDir>/bin/<platform>/tts-kernel`, default `~/.dsh/chunk-download/bin/<platform>/tts-kernel`); when missing or incompatible it downloads the matching binary for `kernelVersion` from [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases), verifies `SHA256SUMS`, caches it, and notifies the user through the device bridge once the download finishes (`notifyOnKernelDownload`, on by default). Override with `kernel` / `TTS_KERNEL` / `kernelDownloadBase`.
+- Rust tools are bundled as `bin/<platform>/dsh-dl-rs` in all three packages (`linux-arm64` / `linux-x64` / `android-arm64` / `win32-x64` / `win32-x86`); the Linux arm64 kernel package adds `bin/linux-arm64/tts-kernel`, and the Windows x86 kernel package adds `bin/win32-x86/tts-kernel.exe`.
 
 ## Speed
 
@@ -103,6 +108,8 @@ cd tts-kernel && go vet ./... && go test -count=1 ./...
 - `npm test` uses a loopback HTTP file server and does not access the internet; the UI render case is skipped when React is not installed.
 - Kernel tests include protocol and NDJSON/aria2 e2e; the real-network ED2K case requires `DSH_E2E_ED2K_LINK` and is skipped otherwise.
 - Test and benchmark numbers vary by environment; use the current repository output before a release.
+
+**Release verification (2026-12-29, aarch64 Linux / Android proot)**: `npm test` **56/56** (including the React 19 render case), `npm run check` passed, security regression **24/24**, Rust **7/7** with clippy clean, kernel **145** tests green with all-protocol e2e **16/16**; local throttled benchmark **7.32×** (16.42s → 2.24s). Public 92.33MB file: Tuna 48 connections **17.24MB/s**, Aliyun 32 connections **9.65MB/s**; the 2026-12-28 peaks in the same environment were **45.73MB/s** / **31.72MB/s** (environment speed test 331.27Mbps; CDN/time-of-day variance is significant).
 
 ## Docs
 

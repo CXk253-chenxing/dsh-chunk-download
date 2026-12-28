@@ -16,10 +16,14 @@
 - **界面**：工具栏进度条 + 完成提示、会话标题栏进度胶囊、侧边栏入口、任务面板（暂停/继续/重试/取消/导出/清理已完成/全局限速）；多任务显示总进度；`export` 可把文件送到手机 `Download/DeepSeekHarness`。
 - **运行时开关**：`tts-kernel config` 与 MCP `config` 支持 `get/set/unset/toggle/reset`，覆盖 `allowPrivateNetwork`、`blockPrivateNetwork`、`allowHTML`、`maxConcurrent`、`globalRate`、`hostLimit`、`connections`、`minSegmentSize`、`httpMode`、`muxMode`、`proxy`、`autoProxy`、`resolver`、`jsRuntime`、`githubMirrorAuto`、`verifyResume`、`fsync`、`autoExtract`、`autoClassify`、`autoSeed`、`btUpload`、`ftpsInsecure`、`autoMirror`、`githubMirror`、`category`。
 
-## 内核获取
+## 内核获取与发布包
 
-- 常规包不内置 Go 内核：首次需要内核时先检查本地缓存（`<stateDir>/bin/<platform>/tts-kernel`，默认 `~/.dsh/chunk-download/bin/<platform>/tts-kernel`）；缓存缺失或不兼容时按 `kernelVersion` 从 [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases) 下载、校验 `SHA256SUMS` 后缓存使用，并在下载完成后通过设备桥通知用户（`notifyOnKernelDownload`，默认开启）。
-- 可用 `kernel` / `TTS_KERNEL` / `kernelDownloadBase` 覆盖；全平台离线包自带各平台内核，无需下载。
+- **三种发布包**：
+  - `dsh-chunk-download-<version>.tgz`（npm 同款）：不内置 Go 内核，只带 Rust 工具；首次需要内核时按需下载（默认推荐）。
+  - `dsh-chunk-download-<version>-linux-arm64-kernel.tar.gz`：内置 Linux arm64 内核，适合 Linux arm64 离线使用。
+  - `dsh-chunk-download-<version>-win32-x86-kernel.tar.gz`：内置 Windows x86（32 位）内核，适合 Windows x86 离线使用。
+- 无内核包首次需要内核时先检查本地缓存（`<stateDir>/bin/<platform>/tts-kernel`，默认 `~/.dsh/chunk-download/bin/<platform>/tts-kernel`）；缓存缺失或不兼容时按 `kernelVersion` 从 [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases) 下载、校验 `SHA256SUMS` 后缓存使用，并在下载完成后通过设备桥通知用户（`notifyOnKernelDownload`，默认开启）。
+- 可用 `kernel` / `TTS_KERNEL` / `kernelDownloadBase` 覆盖；Linux arm64 / Windows x86 内核包直接使用包内 `bin/<platform>/tts-kernel[.exe]`，无需下载。npm 只发布无内核插件包，内核二进制只从 GitHub Release 获取。
 
 ## 工具
 
@@ -57,11 +61,18 @@ node bench/real.mjs <url> --conn 1,4,8,16        # 真实网络：对比不同�
 
 | 连接数 | 耗时 | 平均吞吐 | 分片 |
 | --- | --- | --- | --- |
-| 1 | 16.26s | 0.25 MB/s | 1 |
-| 8 | 2.20s | 1.82 MB/s | 8 |
-| 加速比 | — | **7.40×** | — |
+| 1 | 16.42s | 0.24 MB/s | 1 |
+| 8 | 2.24s | 1.78 MB/s | 8 |
+| 加速比 | — | **7.32×** | — |
 
-说明：真实加速比取决于服务端是否对单连接限速；单连接已跑满带宽时并行不会更快。公网结果受出口带宽与 CDN 策略影响，以 `bench/real.mjs` 当前环境输出为准；不要用进度条的瞬时采样值代替端到端平均吞吐。
+公网实测（2026-12-29 发布前复测，aarch64 Android proot，家庭宽带；测速图下行 331.27Mbps / 41.4MB/s，92.33MB `node-v22.0.0.tar.gz`）：
+
+| 源 | 连接数 | 本次结果 | 2026-12-28 同环境峰值 |
+| --- | --- | --- | --- |
+| Tuna | 48 | 17.24MB/s（5.36s，51 分片） | 45.73MB/s（重复 16.28–28.31MB/s） |
+| Aliyun | 32 | 9.65MB/s（9.57s，32 分片） | 31.72MB/s |
+
+说明：真实加速比取决于服务端是否对单连接限速；单连接已跑满带宽时并行不会更快。公网结果受出口带宽、CDN 策略与时段影响，波动明显；以 `bench/real.mjs` 当前环境输出为准，不要用进度条的瞬时采样值代替端到端平均吞吐。
 
 ## 安全
 
@@ -75,7 +86,7 @@ node bench/real.mjs <url> --conn 1,4,8,16        # 真实网络：对比不同�
 - **内核侧**：SFTP 默认校验 `~/.ssh/known_hosts`（缺失即拒绝，仅 `sshInsecureIgnoreHostKey` 跳过）；解压防 Zip Slip/符号链接/覆盖已有文件/条目数上限；跨主机子请求不发送敏感头，重定向上限并跨域剥离；HLS/DASH 分片数/大小/并发上限；ffmpeg 使用临时文件 + `-nostdin` + `-protocol_whitelist file,pipe`；aria2 RPC 拒绝跨站 Origin、非回环 Host（无 secret 时）与非法 JSONP。
 - **安全回归**：`node scripts/security-attack.mjs` 覆盖 24 项攻击场景（路径遍历、符号链接、白名单、请求头、协议防呆等）。
 
-## 测试脚本
+## 验证结果（2026-12-29）
 
 ```bash
 npm run check                         # JS 语法检查
@@ -87,6 +98,15 @@ node bench/real.mjs <url> --conn 1,4,8,16
 cd rust && cargo test --release && cargo clippy --release
 cd tts-kernel && go vet ./... && go test -count=1 ./...
 ```
+
+| 项目 | 结果 |
+| --- | --- |
+| 插件 `npm test` | **56/56**（含本机临时安装 React 19 的渲染用例；`npm run check` 通过） |
+| 安全回归 `security-attack.mjs` | **24/24** |
+| Rust 工具 | **7/7**；`cargo clippy --release` 0 warning |
+| 内核 `go test -count=1 ./...` | **145** 个测试全绿；全协议 e2e **16/16**（NDJSON + aria2 RPC） |
+| 本地限速基准 | **7.32×**（16.42s → 2.24s） |
+| 公网实测 | 见上表；Tuna 48 连接 17.24MB/s、Aliyun 32 连接 9.65MB/s（2026-12-28 峰值 45.73 / 31.72MB/s） |
 
 - `npm test` 使用回环 HTTP 文件服务器，不访问外网；未安装 React 时 UI 渲染用例跳过。
 - 内核测试包含各协议与 NDJSON/aria2 e2e；ED2K 真实网络用例需 `DSH_E2E_ED2K_LINK`，未设置时跳过。
@@ -104,8 +124,9 @@ cd tts-kernel && go vet ./... && go test -count=1 ./...
 
 ## 附件
 
-- `dsh-chunk-download-0.6.0.tgz` — 常规包（不内置内核；内置 `linux-arm64` / `android-arm64` / `win32-x64` / `win32-x86` Rust 工具；首次需要内核时按需下载）
-- `dsh-chunk-download-0.6.0-full.tar.gz` — 全平台离线包（全部平台内核 + `linux-arm64` / `linux-x64` / `android-arm64` / `win32-x64` / `win32-x86` Rust 工具）
+- `dsh-chunk-download-0.6.0.tgz` — 无内核包（npm 同款；内置 `linux-arm64` / `linux-x64` / `android-arm64` / `win32-x64` / `win32-x86` Rust 工具；首次需要内核时按需下载）
+- `dsh-chunk-download-0.6.0-linux-arm64-kernel.tar.gz` — Linux arm64 内核包（无内核包 + `bin/linux-arm64/tts-kernel`）
+- `dsh-chunk-download-0.6.0-win32-x86-kernel.tar.gz` — Windows x86 内核包（无内核包 + `bin/win32-x86/tts-kernel.exe`）
 - `SHA256SUMS` — 上述附件的 SHA-256
 
 ## 许可

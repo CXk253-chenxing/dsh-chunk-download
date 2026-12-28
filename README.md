@@ -56,8 +56,13 @@
 ## 安装与运行
 
 - 运行时只需要 Node.js >= 20；不需要 Go / Rust / Cargo 工具链。
-- **插件包不再内置 Go 内核**：首次需要内核时先检查本地缓存（`<stateDir>/bin/<platform>/tts-kernel`，默认 `~/.dsh/chunk-download/bin/<platform>/tts-kernel`）；缓存缺失或不兼容时按 `kernelVersion` 从 [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases) 下载、校验 `SHA256SUMS` 后缓存使用，并在下载完成后通过设备桥通知用户（`notifyOnKernelDownload`，默认开启）。可用 `kernel` / `TTS_KERNEL` / `kernelDownloadBase` 覆盖。
-- 插件内置 Rust 工具 `bin/<platform>/dsh-dl-rs`（常规包：`linux-arm64` / `android-arm64` / `win32-x64` / `win32-x86`；全平台离线包另有 `linux-x64` 与全部平台内核，可离线使用）。
+- **三种发布包**（GitHub Release / npm）：
+  - `dsh-chunk-download-<version>.tgz`（npm 同款）：**不内置 Go 内核**，只带 Rust 工具；首次需要内核时按需下载（默认推荐，适合大多数平台）。
+  - `dsh-chunk-download-<version>-linux-arm64-kernel.tar.gz`：内置 **Linux arm64** 内核，适合 Linux arm64 离线使用。
+  - `dsh-chunk-download-<version>-win32-x86-kernel.tar.gz`：内置 **Windows x86（32 位）** 内核，适合 Windows x86 离线使用。
+  - 其他平台（Windows x64、Linux x64/386、macOS、Android）使用无内核包，首次需要时自动下载对应内核；也可用 `kernel` / `TTS_KERNEL` 手动指定。npm 只发布无内核插件包，内核二进制只从 GitHub Release 获取。
+- 无内核包首次需要内核时先检查本地缓存（`<stateDir>/bin/<platform>/tts-kernel`，默认 `~/.dsh/chunk-download/bin/<platform>/tts-kernel`）；缓存缺失或不兼容时按 `kernelVersion` 从 [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases) 下载、校验 `SHA256SUMS` 后缓存使用，并在下载完成后通过设备桥通知用户（`notifyOnKernelDownload`，默认开启）。可用 `kernel` / `TTS_KERNEL` / `kernelDownloadBase` 覆盖。
+- 插件内置 Rust 工具 `bin/<platform>/dsh-dl-rs`（三种包均含 `linux-arm64` / `linux-x64` / `android-arm64` / `win32-x64` / `win32-x86`；Linux arm64 内核包另含 `bin/linux-arm64/tts-kernel`，Windows x86 内核包另含 `bin/win32-x86/tts-kernel.exe`）。
 
 ## 测速
 
@@ -103,6 +108,8 @@ cd tts-kernel && go vet ./... && go test -count=1 ./...
 - `npm test` 使用回环 HTTP 文件服务器，不访问外网；未安装 React 时 UI 渲染用例跳过。
 - 内核测试包含各协议与 NDJSON/aria2 e2e；ED2K 真实网络用例需 `DSH_E2E_ED2K_LINK`，未设置时跳过。
 - 测试结果与基准数据随环境变化；发布前以当前仓库输出为准。
+
+**本次发布验证（2026-12-29，aarch64 Linux / Android proot）**：`npm test` **56/56**（含本机临时安装 React 19 的渲染用例）、`npm run check` 通过、安全回归 **24/24**、Rust **7/7** + clippy 0、内核 **145** 个测试全绿 + 全协议 e2e **16/16**；本地限速基准 **7.32×**（16.42s → 2.24s）。公网 92.33MB 文件：Tuna 48 连接 **17.24MB/s**、Aliyun 32 连接 **9.65MB/s**；2026-12-28 同环境峰值分别为 **45.73MB/s** / **31.72MB/s**（环境测速 331.27Mbps，CDN/时段波动明显）。
 
 ## 文档
 
