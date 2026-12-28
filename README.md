@@ -86,7 +86,7 @@ node bench/real.mjs <url> --conn 1,4,8,16        # 真实网络：对比不同�
 - **SSRF 防护（默认关闭）**：默认允许访问内网/回环（局域网 NAS、split-DNS 域名、解析器返回的内网地址都能正常下载）；`blockPrivateNetwork: true` / `--block-private` / `TTS_BLOCK_PRIVATE_NETWORK=1` 启用后拒绝私网/回环/链路本地/云元数据/CGNAT 目标，覆盖重定向、HLS/DASH 分片、Metalink 镜像；拨号按解析 IP 防 DNS 重绑定；启用后可用 `allowPrivateNetwork: true` / `--allow-private` 显式放行（回环源任务默认允许回环）。
 - **HTML/分享页防误下**：已知网盘/视频分享页未安装解析器且探测到 HTML 时任务明确失败并提示需要解析器；`allowHTML` 显式放行；`.html/.htm` 链接视为用户明确要网页。
 - **文件名与路径**：`filename` 只接受纯文件名（拒绝路径分隔符、`..`、控制字符、Windows 非法字符与保留设备名）；`dir`、`verify path`、`export`、`remove` 删除路径都受 `allowedDirRoots` 约束，realpath 校验；写入前拒绝符号链接。
-- **白名单 fail-closed**：`allowedDirRoots` / `allowedLocalRoots` 显式配置含空项/非合法值/全部失效时拒绝启动；内核 `--allow-dir` 同样 fail-closed。
+- **白名单 fail-closed**：`allowedDirRoots` / `allowedLocalRoots` 显式配置含空项/非合法值/全部失效时拒绝启动；内核 `--allow-dir` 同样 fail-closed。插件启动内核时传 `--dir <options.dir>` 与 `--allow-dir <allowedDirRoots>`；`passAllowDir: false` 可关闭 allow-dir 参数（兼容不支持该参数的旧内核）。
 - **请求头**：拒绝 `Host`/`Content-Length`/`Transfer-Encoding` 等危险头与 CR/LF；数量/大小上限；`probe` 的 headers 同样校验。
 - **Web 路由**：同源/回环校验，`Sec-Fetch-Site: cross-site` 拒绝；带 `Origin` 时必须同源；可选 `webToken`；`ui-log` 单行化并限大小。
 - **供应链**：内核 Release 的 `SHA256SUMS` 强制校验（缺失/不匹配默认拒绝，`allowUnverifiedKernel` 显式放行；自定义下载源也校验）；内核必须自报版本；缓存摘要复核；Node 安装校验 `SHASUMS256.txt`。
@@ -109,7 +109,7 @@ cd tts-kernel && go vet ./... && go test -count=1 ./...
 - 内核测试包含各协议与 NDJSON/aria2 e2e；ED2K 真实网络用例需 `DSH_E2E_ED2K_LINK`，未设置时跳过。
 - 测试结果与基准数据随环境变化；发布前以当前仓库输出为准。
 
-**本次发布验证（2026-12-29，aarch64 Linux / Android proot）**：`npm test` **56/56**（含本机临时安装 React 19 的渲染用例）、`npm run check` 通过、安全回归 **24/24**、Rust **7/7** + clippy 0、内核 **145** 个测试全绿 + 全协议 e2e **16/16**；本地限速基准 **7.32×**（16.42s → 2.24s）。公网 92.33MB 文件：Tuna 48 连接 **17.24MB/s**、Aliyun 32 连接 **9.65MB/s**；2026-12-28 同环境峰值分别为 **45.73MB/s** / **31.72MB/s**（环境测速 331.27Mbps，CDN/时段波动明显）。
+**本次发布验证（2026-12-29，aarch64 Linux / Android proot）**：`npm test` **56/56**（含本机临时安装 React 19 的渲染用例）、`npm run check` 通过、安全回归 **24/24**、Rust **7/7** + clippy 0、内核 **151** 个测试全绿 + 全协议 e2e **16/16**；本地限速基准 **7.32×**（16.42s → 2.24s）。公网 92.33MB 文件：Tuna 48 连接 **17.24MB/s**、Aliyun 32 连接 **9.65MB/s**；2026-12-28 同环境峰值分别为 **45.73MB/s** / **31.72MB/s**（环境测速 331.27Mbps，CDN/时段波动明显）。
 
 ## 文档
 

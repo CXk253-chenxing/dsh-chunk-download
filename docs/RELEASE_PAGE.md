@@ -104,7 +104,7 @@ cd tts-kernel && go vet ./... && go test -count=1 ./...
 | 插件 `npm test` | **56/56**（含本机临时安装 React 19 的渲染用例；`npm run check` 通过） |
 | 安全回归 `security-attack.mjs` | **24/24** |
 | Rust 工具 | **7/7**；`cargo clippy --release` 0 warning |
-| 内核 `go test -count=1 ./...` | **145** 个测试全绿；全协议 e2e **16/16**（NDJSON + aria2 RPC） |
+| 内核 `go test -count=1 ./...` | **151** 个测试全绿；全协议 e2e **16/16**（NDJSON + aria2 RPC） |
 | 本地限速基准 | **7.32×**（16.42s → 2.24s） |
 | 公网实测 | 见上表；Tuna 48 连接 17.24MB/s、Aliyun 32 连接 9.65MB/s（2026-12-28 峰值 45.73 / 31.72MB/s） |
 

@@ -6,7 +6,7 @@
 
 跨度较大的一次更新（NDJSON 协议不变，插件仍走 NDJSON over stdio）：
 
-- **发布包与验证（2026-12-29）**：GitHub Release 发布三个包——无内核 `dsh-chunk-download-0.6.0.tgz`、Linux arm64 内核包 `dsh-chunk-download-0.6.0-linux-arm64-kernel.tar.gz`、Windows x86 内核包 `dsh-chunk-download-0.6.0-win32-x86-kernel.tar.gz`；npm 只发布无内核插件包。三种包都带 `linux-arm64` / `linux-x64` / `android-arm64` / `win32-x64` / `win32-x86` Rust 工具。验证：插件 `npm test` **56/56**、安全回归 **24/24**、Rust **7/7** + clippy 0、内核 **145** 个测试全绿 + e2e **16/16**、本地限速基准 **7.32×**；公网 92.33MB 文件 Tuna 48 连接 17.24MB/s、Aliyun 32 连接 9.65MB/s（2026-12-28 同环境峰值 45.73 / 31.72MB/s）。
+- **发布包与验证（2026-12-29）**：GitHub Release 发布三个包——无内核 `dsh-chunk-download-0.6.0.tgz`、Linux arm64 内核包 `dsh-chunk-download-0.6.0-linux-arm64-kernel.tar.gz`、Windows x86 内核包 `dsh-chunk-download-0.6.0-win32-x86-kernel.tar.gz`；npm 只发布无内核插件包。三种包都带 `linux-arm64` / `linux-x64` / `android-arm64` / `win32-x64` / `win32-x86` Rust 工具。验证：插件 `npm test` **56/56**、安全回归 **24/24**、Rust **7/7** + clippy 0、内核 **151** 个测试全绿 + e2e **16/16**、本地限速基准 **7.32×**；公网 92.33MB 文件 Tuna 48 连接 17.24MB/s、Aliyun 32 连接 9.65MB/s（2026-12-28 同环境峰值 45.73 / 31.72MB/s）。
 - **0.6.0 补强（2026-12-25，内核优先）**：
   - **启动优化（2026-12-26）**：插件 apply **不再主动启动内核**；**UI 轮询（`/chunk-download/tasks`）也绝不拉起内核**，未启动时读取 `stateDir/plugin/tasks-cache.json` 的落盘快照。只有首次工具调用或显式控制操作才启动内核；版本探测异步执行，不阻塞宿主事件循环。
   - **HTTP 分片读路径优化**：`readSegment` / `downloadSingle` 的读缓冲从 64KiB 提到 256KiB（每个连接常驻 256KiB，默认 16 连接约 4MiB），每次读块的 `read`/`WriteAt` 系统调用降到 1/4；不限速时令牌桶走无锁快路径（`Limiter.rateAtomic`），不再每块抢两次互斥锁；进度按 1MiB 或 100ms 批量落账，完成标记与最后一批进度同锁提交（work-stealing 缩小 End 时按新的 SegmentTotal 截断），避免高带宽/弱设备/proot 下的锁竞争与 syscall 开销。
@@ -200,6 +200,10 @@
 ## [0.5.6] - 2026-12-21
 
 安全加固 + 文档测试数据更新（依据 2026-12-20 第三方复核报告）：
+
+- **CI（2026-12-23 内容更新，版本仍为 0.5.6）**：GitHub 托管 macOS runner 近期容量受限，macOS 作业排队约 15 分钟未分配到机器会被平台直接取消（不执行任何步骤，注释为 "The job was not acquired by Runner of type hosted"），导致 main 长期显示红灯。现 push/PR 的 CI 只跑 Ubuntu×3 与 Windows，macOS 作业保留在 `ci.yml` 中，改为 `workflow_dispatch` 手动触发并勾选 `macos` 才运行；等 GitHub 容量恢复后再并回默认矩阵。
+- **二次审查修复（2026-12-23 内容更新，版本仍为 0.5.6）**：默认内核下载源改为 `tts-kernel` 新仓库（不再依赖旧名 301 跳转）；`withinRoots` 统一按 **realpath**（目标不存在时解析父目录）与白名单 realpath 比较（堵住白名单内符号链接指向外部的绕过，同时不误伤 macOS `/var` 等系统目录链接）；插件启动 `serve` 时显式传 `--dir` 和 `--allow-dir`（传入 `allowedDirRoots`），使内核 `setdir` / DefaultDir / 未指定 `dir` 的任务也受目录白名单约束（可用 `passAllowDir: false` 兼容不支持该参数的外部旧内核）；内置内核同步支持 `--allow-dir`、PDEATHSIG 微窗口检查与 Windows 保留名清洗。
+- **退出/更新稳定性修复（2026-12-22 内容更新，版本仍为 0.5.6）**：插件卸载/更新时如果内核仍在下载/校验，dispose 之后仍可能启动内核子进程，残留子进程会拖住旧 Web/容器退出。现在 dispose 会中止进行中的请求、不再启动内核，并等待内核子进程退出（SIGTERM → SIGKILL 兜底）；另加进程 exit 钩子；自带内核升级为带 `PR_SET_PDEATHSIG` 的 0.5.5 构建（父进程被强杀时内核随之退出）。
 
 - **S1 文件名路径遍历**：`filename`/`name` 只接受纯文件名，拒绝 `/`、`\`、`..`（内核 `Add` 同样校验，`reserveName`/BT/Metalink 名称统一清洗）。
 - **S1b 目录白名单**：新增 `allowedDirRoots` 配置（默认只允许 `dir`）；`dir` 不在范围内直接拒绝并提示如何配置。

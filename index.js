@@ -274,7 +274,7 @@ export function apply(ctx, config = {}) {
   }
 
   const rustTool = resolveRustTool(options.rustTool)
-  const serveArgs = []
+  const serveArgs = ['--dir', path.resolve(options.dir)]
   if (options.maxConcurrentTasks > 0) serveArgs.push('--max-concurrent', String(options.maxConcurrentTasks))
   if (options.hostLimit > 0) serveArgs.push('--host-limit', String(options.hostLimit))
   if (options.speedLimit > 0) serveArgs.push('--global-rate', String(options.speedLimit))
@@ -811,8 +811,11 @@ export function apply(ctx, config = {}) {
   // 可用 allowedDirRoots 配置覆盖（只允许列出的目录）。
   const defaultAllowedRoots = [options.dir, os.homedir(), os.tmpdir(), '/tmp', '/storage/emulated/0', '/sdcard']
   const allowedDirRoots = (options.allowedDirRoots.length ? options.allowedDirRoots : defaultAllowedRoots).map((p) => path.resolve(p))
-  // 把目录白名单传给内核 serve（--allow-dir）：内核侧也拒绝写白名单之外的目录（纵深防御）
-  for (const root of allowedDirRoots) serveArgs.push('--allow-dir', root)
+  // 把目录白名单传给内核 serve（--allow-dir）：内核侧也拒绝写白名单之外的目录（纵深防御）。
+  // 若显式指定外部自编译的极旧内核不支持 --allow-dir，可用配置 passAllowDir: false 关闭（默认开启）。
+  if (config.passAllowDir !== false) {
+    for (const root of allowedDirRoots) serveArgs.push('--allow-dir', root)
+  }
 
   const localAllowedRoots = options.allowedLocalRoots.length ? options.allowedLocalRoots.map((p) => path.resolve(p)) : allowedDirRoots
 
