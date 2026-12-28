@@ -82,6 +82,7 @@
 | `darwin-arm64` / `darwin-x64` | `tts-kernel-darwin-arm64` / `tts-kernel-darwin-amd64` |
 | `win32-x64` / `win32-x86` | `tts-kernel-windows-amd64.exe` / `tts-kernel-windows-386.exe` |
 | `android-arm64` | `tts-kernel-android-arm64` |
+| `android-x64` | `tts-kernel-android-amd64` |
 
 三种发布包：**无内核包** `bin/` 里只有 Rust 工具 `bin/<platform>/dsh-dl-rs`（`linux-arm64`、`linux-x64`、`android-arm64`、`win32-x64`、`win32-x86`；`darwin-arm64` / `darwin-x64` 暂无预编译，留给社区按 [3.2](#32-macos-交叉编译darwin-arm64--darwin-x64) 自建）；**Linux arm64 内核包**额外带 `bin/linux-arm64/tts-kernel`；**Windows x86 内核包**额外带 `bin/win32-x86/tts-kernel.exe`。内核来源顺序：`kernel` / `TTS_KERNEL` → 内核包内置 `bin/<platform>/tts-kernel` → 缓存 `<stateDir>/bin/<platform>/tts-kernel` → 从 GitHub Release 下载（校验 `SHA256SUMS`）并缓存；下载完成后由插件通过设备桥通知（`notifyOnKernelDownload`）。npm 只发布无内核包。
 

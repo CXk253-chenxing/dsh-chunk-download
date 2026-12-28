@@ -51,7 +51,7 @@
 - **MCP**：内核 `tts-kernel mcp` 提供 MCP stdio（JSON-RPC 2.0），工具 `download`、`status`、`wait`、`control`、`probe`、`resolve`、`bt`、`verify`、`extensions`、`protocols`、`config`、`rpc`；兼容 `chunk_download*` 别名。
 - **aria2 JSON-RPC**：`tts-kernel rpc` 独立进程，或通过 `chunk_download_rpc` / MCP `rpc` / NDJSON `rpc-start` 在运行中启停；默认 `127.0.0.1:6800/jsonrpc`，支持 `addUri`/`addTorrent`/`addMetalink`/`tellStatus`/`tellActive`/`tellWaiting`/`tellStopped`/`pause`/`unpause`/`remove`/`getGlobalStat`/`changeGlobalOption`/`system.multicall` 等；非回环监听强制要求 `secret`，回执只回 `secretSet`。
 - **Web 路由**：`/chunk-download/tasks`、`/chunk-download/control`、`/chunk-download/ui-log`（同源/回环校验，可选 `webToken`）。
-- **平台**：`linux-arm64 / linux-x64 / linux-x86(386)`、`darwin-arm64 / darwin-x64`、`win32-x64 / win32-x86(386)`、`android-arm64`；Rust 工具预编译：`linux-arm64 / linux-x64 / android-arm64 / win32-x64 / win32-x86`（macOS 暂无预编译，可按 `docs/BUILDING.md` 自建；无 Rust 工具时 `probe` 回退 Go `detect`、`verify` 不可用、DASH 合并回退纯 Go/ffmpeg）。
+- **平台**：`linux-arm64 / linux-x64 / linux-x86(386)`、`darwin-arm64 / darwin-x64`、`win32-x64 / win32-x86(386)`、`android-arm64 / android-x64`；Rust 工具预编译：`linux-arm64 / linux-x64 / android-arm64 / win32-x64 / win32-x86`（macOS 暂无预编译，可按 `docs/BUILDING.md` 自建；无 Rust 工具时 `probe` 回退 Go `detect`、`verify` 不可用、DASH 合并回退纯 Go/ffmpeg）。
 
 ## 安装与运行
 

@@ -51,7 +51,7 @@
 - **MCP**: `tts-kernel mcp` exposes MCP stdio (JSON-RPC 2.0) with tools `download`, `status`, `wait`, `control`, `probe`, `resolve`, `bt`, `verify`, `extensions`, `protocols`, `config`, `rpc`; `chunk_download*` aliases are accepted.
 - **aria2 JSON-RPC**: `tts-kernel rpc` standalone, or start/stop at runtime via `chunk_download_rpc` / MCP `rpc` / NDJSON `rpc-start`; default `127.0.0.1:6800/jsonrpc`; supports `addUri`/`addTorrent`/`addMetalink`/`tellStatus`/`tellActive`/`tellWaiting`/`tellStopped`/`pause`/`unpause`/`remove`/`getGlobalStat`/`changeGlobalOption`/`system.multicall` etc.; non-loopback listeners require `secret` and receipts only return `secretSet`.
 - **Web routes**: `/chunk-download/tasks`, `/chunk-download/control`, `/chunk-download/ui-log` (same-origin/loopback checks, optional `webToken`).
-- **Platforms**: `linux-arm64 / linux-x64 / linux-x86(386)`, `darwin-arm64 / darwin-x64`, `win32-x64 / win32-x86(386)`, `android-arm64`; prebuilt Rust tools: `linux-arm64 / linux-x64 / android-arm64 / win32-x64 / win32-x86` (macOS has no prebuilt Rust tool; build it with `docs/BUILDING.md`. Without the Rust tool, `probe` falls back to Go `detect`, `verify` is unavailable, and DASH merging falls back to pure Go/ffmpeg).
+- **Platforms**: `linux-arm64 / linux-x64 / linux-x86(386)`, `darwin-arm64 / darwin-x64`, `win32-x64 / win32-x86(386)`, `android-arm64 / android-x64`; prebuilt Rust tools: `linux-arm64 / linux-x64 / android-arm64 / win32-x64 / win32-x86` (macOS has no prebuilt Rust tool; build it with `docs/BUILDING.md`. Without the Rust tool, `probe` falls back to Go `detect`, `verify` is unavailable, and DASH merging falls back to pure Go/ffmpeg).
 
 ## Install and run
 
