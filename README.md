@@ -18,6 +18,32 @@
 
 > **文档入口**：[构建与接手](docs/BUILDING.md) · [发布页](docs/RELEASE_PAGE.md) · [内核仓库](https://github.com/CXk253-chenxing/tts-kernel)（[内核构建](https://github.com/CXk253-chenxing/tts-kernel/blob/main/docs/BUILDING.md) · [内核发布页](https://github.com/CXk253-chenxing/tts-kernel/blob/main/docs/RELEASE_PAGE.md)）
 
+## 安装
+
+> 在 DSH 里安装（`<profile>` 换成你的 profile 名，例如 `web`、`tui`；也可以直接在 DSH Web 界面 **设置 → 插件 → 添加插件** 里粘贴包名或地址）。
+
+**从 npm 安装（推荐）** — npm 包名为 `dsh-chunk-dl`（npm 注册表不允许包名包含 `download`），只发布无内核插件包；首次需要内核时自动从 GitHub Release 下载并校验 `SHA256SUMS`：
+
+```bash
+dsh plugin --profile <profile> add dsh-chunk-dl
+# 或固定版本
+dsh plugin --profile <profile> add dsh-chunk-dl@0.6.0
+```
+
+**从 GitHub 安装** — 直接装仓库源码（需要本机有 git / pnpm），或装 GitHub Release 上的离线包（三选一：无内核 / Linux arm64 内核 / Windows x86 内核）：
+
+```bash
+# 仓库源码
+dsh plugin --profile <profile> add github:CXk253-chenxing/dsh-chunk-download
+# GitHub Release 离线包（按需三选一）
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.0/dsh-chunk-download-0.6.0.tgz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.0/dsh-chunk-download-0.6.0-linux-arm64-kernel.tar.gz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.0/dsh-chunk-download-0.6.0-win32-x86-kernel.tar.gz
+```
+
+安装完成后在插件面板启用即可；更新时先卸载再重新安装（或安装新版本）。
+
+
 ## 功能
 
 - **多协议**：HTTP/HTTPS（HTTP/1.1 与 HTTP/2 小样本测速自动择优）、FTP/FTPS/FTPES、SFTP、Metalink（`.meta4`）、HLS（VOD + 直播、AES-128 分片流式解密、码率选择）、DASH（SegmentTemplate/List/Base、`$Time$`、音视频双轨并行、按大小自动选择纯 Go/Rust 流式合并、ffmpeg 兜底）、BitTorrent（`.torrent`/magnet、选文件、做种、tracker 订阅）、ED2K（server.met + KAD）。

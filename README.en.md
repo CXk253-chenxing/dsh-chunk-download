@@ -18,6 +18,32 @@
 
 > **Docs**: [Building & handover](docs/BUILDING.md) · [Release page](docs/RELEASE_PAGE.md) · [TTS Kernel](https://github.com/CXk253-chenxing/tts-kernel) ([kernel building](https://github.com/CXk253-chenxing/tts-kernel/blob/main/docs/BUILDING.md) · [kernel release page](https://github.com/CXk253-chenxing/tts-kernel/blob/main/docs/RELEASE_PAGE.md))
 
+## Install
+
+> Install into a DSH profile (`<profile>` is your profile name, e.g. `web` or `tui`; or use the DSH Web UI: **Settings → Plugins → Add plugin** and paste the package name or address).
+
+**From npm (recommended)** — the npm package is `dsh-chunk-dl` (npm forbids `download` in package names); it ships the no-kernel package only and downloads + verifies the kernel from GitHub Releases on first use:
+
+```bash
+dsh plugin --profile <profile> add dsh-chunk-dl
+# or pin a version
+dsh plugin --profile <profile> add dsh-chunk-dl@0.6.0
+```
+
+**From GitHub** — install the repository directly (requires git / pnpm), or install one of the GitHub Release packages (no-kernel / Linux arm64 kernel / Windows x86 kernel):
+
+```bash
+# repository source
+dsh plugin --profile <profile> add github:CXk253-chenxing/dsh-chunk-download
+# GitHub Release packages (pick one)
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.0/dsh-chunk-download-0.6.0.tgz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.0/dsh-chunk-download-0.6.0-linux-arm64-kernel.tar.gz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.0/dsh-chunk-download-0.6.0-win32-x86-kernel.tar.gz
+```
+
+After installation, enable the plugin in the plugin panel; to update, uninstall and reinstall (or install the newer version).
+
+
 ## Features
 
 - **Protocols**: HTTP/HTTPS (auto HTTP/1.1 vs HTTP/2 by small-sample speed test), FTP/FTPS/FTPES, SFTP, Metalink (`.meta4`), HLS (VOD + live, AES-128 streamed decrypt, quality cap), DASH (SegmentTemplate/List/Base, `$Time$`, parallel A/V tracks, size-based pure-Go/Rust streaming mux with ffmpeg fallback), BitTorrent (`.torrent`/magnet, file selection, seeding, tracker subscriptions), ED2K (server.met + KAD).

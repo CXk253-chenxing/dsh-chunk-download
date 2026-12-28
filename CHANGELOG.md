@@ -7,6 +7,7 @@
 跨度较大的一次更新（NDJSON 协议不变，插件仍走 NDJSON over stdio）：
 
 - **发布包与验证（2026-12-29）**：GitHub Release 发布三个包——无内核 `dsh-chunk-download-0.6.0.tgz`、Linux arm64 内核包 `dsh-chunk-download-0.6.0-linux-arm64-kernel.tar.gz`、Windows x86 内核包 `dsh-chunk-download-0.6.0-win32-x86-kernel.tar.gz`；npm 包名为 `dsh-chunk-dl`（npm 注册表不允许包名包含 `download`），只发布无内核插件包。三种包都带 `linux-arm64` / `linux-x64` / `android-arm64` / `win32-x64` / `win32-x86` Rust 工具。验证：插件 `npm test` **56/56**、安全回归 **24/24**、Rust **7/7** + clippy 0、内核 **151** 个测试全绿 + e2e **16/16**、本地限速基准 **7.32×**；公网 92.33MB 文件 Tuna 48 连接 17.24MB/s、Aliyun 32 连接 9.65MB/s（2026-12-28 同环境峰值 45.73 / 31.72MB/s）。
+- **文档（2026-12-29）**：README / README.en / 发布页补充一键安装命令——npm（`dsh plugin --profile <profile> add dsh-chunk-dl`）与 GitHub（`github:CXk253-chenxing/dsh-chunk-download` 或 GitHub Release 离线包 URL），并说明 DSH Web 的「设置 → 插件 → 添加插件」入口。
 - **0.6.0 补强（2026-12-25，内核优先）**：
   - **启动优化（2026-12-26）**：插件 apply **不再主动启动内核**；**UI 轮询（`/chunk-download/tasks`）也绝不拉起内核**，未启动时读取 `stateDir/plugin/tasks-cache.json` 的落盘快照。只有首次工具调用或显式控制操作才启动内核；版本探测异步执行，不阻塞宿主事件循环。
   - **HTTP 分片读路径优化**：`readSegment` / `downloadSingle` 的读缓冲从 64KiB 提到 256KiB（每个连接常驻 256KiB，默认 16 连接约 4MiB），每次读块的 `read`/`WriteAt` 系统调用降到 1/4；不限速时令牌桶走无锁快路径（`Limiter.rateAtomic`），不再每块抢两次互斥锁；进度按 1MiB 或 100ms 批量落账，完成标记与最后一批进度同锁提交（work-stealing 缩小 End 时按新的 SegmentTotal 截断），避免高带宽/弱设备/proot 下的锁竞争与 syscall 开销。
