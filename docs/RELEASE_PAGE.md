@@ -18,12 +18,12 @@
 
 ## 内核获取与发布包
 
-- **三种发布包**：
-  - `dsh-chunk-download-<version>.tgz`（npm 同款）：不内置 Go 内核，只带 Rust 工具；首次需要内核时按需下载（默认推荐）。
+- **三种 GitHub Release 包**（npm 包名固定为 `dsh-chunk-dl`，因为 npm 注册表不允许包名包含 `download`）：
+  - `dsh-chunk-download-<version>.tgz`（与 npm 包 `dsh-chunk-dl` 内容相同）：不内置 Go 内核，只带 Rust 工具；首次需要内核时按需下载（默认推荐）。
   - `dsh-chunk-download-<version>-linux-arm64-kernel.tar.gz`：内置 Linux arm64 内核，适合 Linux arm64 离线使用。
   - `dsh-chunk-download-<version>-win32-x86-kernel.tar.gz`：内置 Windows x86（32 位）内核，适合 Windows x86 离线使用。
 - 无内核包首次需要内核时先检查本地缓存（`<stateDir>/bin/<platform>/tts-kernel`，默认 `~/.dsh/chunk-download/bin/<platform>/tts-kernel`）；缓存缺失或不兼容时按 `kernelVersion` 从 [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases) 下载、校验 `SHA256SUMS` 后缓存使用，并在下载完成后通过设备桥通知用户（`notifyOnKernelDownload`，默认开启）。
-- 可用 `kernel` / `TTS_KERNEL` / `kernelDownloadBase` 覆盖；Linux arm64 / Windows x86 内核包直接使用包内 `bin/<platform>/tts-kernel[.exe]`，无需下载。npm 只发布无内核插件包，内核二进制只从 GitHub Release 获取。
+- 可用 `kernel` / `TTS_KERNEL` / `kernelDownloadBase` 覆盖；Linux arm64 / Windows x86 内核包直接使用包内 `bin/<platform>/tts-kernel[.exe]`，无需下载。npm 包名固定为 `dsh-chunk-dl`，只发布无内核插件包；内核二进制只从 GitHub Release 获取。
 
 ## 工具
 
@@ -124,7 +124,7 @@ cd tts-kernel && go vet ./... && go test -count=1 ./...
 
 ## 附件
 
-- `dsh-chunk-download-0.6.0.tgz` — 无内核包（npm 同款；内置 `linux-arm64` / `linux-x64` / `android-arm64` / `win32-x64` / `win32-x86` Rust 工具；首次需要内核时按需下载）
+- `dsh-chunk-download-0.6.0.tgz` — 无内核包（与 npm 包 `dsh-chunk-dl@0.6.0` 内容相同；内置 `linux-arm64` / `linux-x64` / `android-arm64` / `win32-x64` / `win32-x86` Rust 工具；首次需要内核时按需下载）
 - `dsh-chunk-download-0.6.0-linux-arm64-kernel.tar.gz` — Linux arm64 内核包（无内核包 + `bin/linux-arm64/tts-kernel`）
 - `dsh-chunk-download-0.6.0-win32-x86-kernel.tar.gz` — Windows x86 内核包（无内核包 + `bin/win32-x86/tts-kernel.exe`）
 - `SHA256SUMS` — 上述附件的 SHA-256

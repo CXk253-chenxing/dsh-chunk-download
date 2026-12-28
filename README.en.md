@@ -56,11 +56,11 @@
 ## Install and run
 
 - Runtime needs only Node.js >= 20; no Go/Rust/Cargo toolchain required.
-- **Three release packages** (GitHub Release / npm):
-  - `dsh-chunk-download-<version>.tgz` (same as the npm package): **no Go kernel**, only Rust tools; the kernel is downloaded on first use (default and recommended for most platforms).
+- **Three release packages** (GitHub Release; npm package name `dsh-chunk-dl`):
+  - `dsh-chunk-download-<version>.tgz` (same content as the npm package; npm name `dsh-chunk-dl`): **no Go kernel**, only Rust tools; the kernel is downloaded on first use (default and recommended for most platforms).
   - `dsh-chunk-download-<version>-linux-arm64-kernel.tar.gz`: bundles the **Linux arm64** kernel for offline use.
   - `dsh-chunk-download-<version>-win32-x86-kernel.tar.gz`: bundles the **Windows x86 (32-bit)** kernel for offline use.
-  - Other platforms (Windows x64, Linux x64/386, macOS, Android) use the no-kernel package and download the matching kernel on first use; `kernel` / `TTS_KERNEL` can override it. npm publishes only the no-kernel plugin package; kernel binaries are obtained from GitHub Releases.
+  - Other platforms (Windows x64, Linux x64/386, macOS, Android) use the no-kernel package and download the matching kernel on first use; `kernel` / `TTS_KERNEL` can override it. The npm package name is fixed to `dsh-chunk-dl` (npm rejects package names containing `download`); npm publishes only the no-kernel plugin package, and kernel binaries come from GitHub Releases.
 - For the no-kernel package, first use checks the local cache (`<stateDir>/bin/<platform>/tts-kernel`, default `~/.dsh/chunk-download/bin/<platform>/tts-kernel`); when missing or incompatible it downloads the matching binary for `kernelVersion` from [TTS Kernel Releases](https://github.com/CXk253-chenxing/tts-kernel/releases), verifies `SHA256SUMS`, caches it, and notifies the user through the device bridge once the download finishes (`notifyOnKernelDownload`, on by default). Override with `kernel` / `TTS_KERNEL` / `kernelDownloadBase`.
 - Rust tools are bundled as `bin/<platform>/dsh-dl-rs` in all three packages (`linux-arm64` / `linux-x64` / `android-arm64` / `win32-x64` / `win32-x86`); the Linux arm64 kernel package adds `bin/linux-arm64/tts-kernel`, and the Windows x86 kernel package adds `bin/win32-x86/tts-kernel.exe`.
 
