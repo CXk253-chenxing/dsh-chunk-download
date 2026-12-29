@@ -281,10 +281,19 @@ test('端到端：control 暂停 → 状态 paused → resume 续传完成', asy
   apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), connections: 4, notifyOnComplete: false })
   const download = tools.get('chunk_download')
   const control = tools.get('chunk_download_control')
+  const status = tools.get('chunk_download_status')
   const wait = tools.get('chunk_download_wait')
   try {
-    const started = await download.execute({ url: server.url, filename: 'pause.bin' })
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    // 限速让 16MiB 至少需要 ~4s，避免快机器上在 pause 之前就下完（曾导致 CI 偶发 completed !== paused）
+    const started = await download.execute({ url: server.url, filename: 'pause.bin', speedLimit: 4 * 1024 * 1024 })
+    let running
+    for (let i = 0; i < 100; i++) {
+      running = await status.execute({ id: started.task.id })
+      if (running.task.status === 'downloading' && running.task.downloaded > 0) break
+      if (['completed', 'failed', 'canceled'].includes(running.task.status)) break
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    assert.equal(running.task.status, 'downloading', `暂停前应仍在下载（实际 ${running.task.status}）`)
 
     const paused = await control.execute({ id: started.task.id, action: 'pause' })
     assert.equal(paused.task.status, 'paused')
