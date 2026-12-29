@@ -239,16 +239,40 @@ console.log(JSON.stringify({ url: 'https://example.com/x.bin', name: 'x.bin', he
   const allowRun = await runCmd(BIN, ['fetch', `${base}/files/a.bin`, '--dir', allowOut, '--allow-dir', allowRoot, '--state', path.join(root, 's3')])
   check('内核 allow-dir 拒绝白名单外目录', allowRun.code !== 0 && /allow-dir/.test(allowRun.stderr), `code=${allowRun.code} err=${(allowRun.stderr || '').slice(0, 160)}`)
 
-  // 17. aria2 RPC 跨站 Origin / 非回环 Host
-  const rpc = spawn(BIN, ['rpc', '--listen', `127.0.0.1:${await freePort()}`], { stdio: ['ignore', 'pipe', 'pipe'] })
-  const rpcPort = await waitPort(rpc, /listen|127\.0\.0\.1:(\d+)/)
-  let rpcStatus = 0, rpcStatus2 = 0
+  // 17. aria2 RPC：跨站 Origin 拒绝；非回环监听 + 空 secret 拒绝启动；伪造回环 Host 不能绕过 token
+  const rpcNoSecret = await runCmd(BIN, ['rpc', '--listen', `0.0.0.0:${await freePort()}`])
+  check('RPC 非回环监听 + 空 secret 拒绝启动', rpcNoSecret.code !== 0 && /secret/i.test(rpcNoSecret.stderr + rpcNoSecret.stdout), `code=${rpcNoSecret.code} err=${(rpcNoSecret.stderr || '').slice(0, 160)}`)
+  const rpcReq = async (url, headers, body) => {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const r = await new Promise((resolve) => {
+        const u = new URL(url)
+        const req = http.request({ hostname: u.hostname, port: u.port, path: u.pathname, method: 'POST', agent: false, headers: { 'content-type': 'application/json', connection: 'close', ...headers } }, (res) => {
+          let text = ''
+          res.on('data', (d) => { text += d })
+          res.on('end', () => resolve({ code: res.statusCode, text }))
+        })
+        req.on('error', () => resolve({ code: 0, text: '' }))
+        req.end(body)
+      })
+      if (r.code !== 0) return r
+      await new Promise((r) => setTimeout(r, 150))
+    }
+    return { code: 0, text: '' }
+  }
+  const rpc = spawn(BIN, ['rpc', '--listen', `127.0.0.1:${await freePort()}`, '--secret', 's3cret'], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const rpcPort = await waitPort(rpc)
+  let originCode = 0, forgedHost = { code: 0, text: '' }, withToken = { code: 0, text: '' }
   if (rpcPort) {
-    rpcStatus = await postStatus(`http://127.0.0.1:${rpcPort}/jsonrpc`, { Origin: 'http://evil.example' }, '{"jsonrpc":"2.0","id":1,"method":"aria2.getVersion","params":[]}')
-    rpcStatus2 = await postStatus(`http://127.0.0.1:${rpcPort}/jsonrpc`, { Host: 'evil.example' }, '{"jsonrpc":"2.0","id":1,"method":"aria2.getVersion","params":[]}')
+    const rpcUrl = `http://127.0.0.1:${rpcPort}/jsonrpc`
+    originCode = (await rpcReq(rpcUrl, { Origin: 'http://evil.example' }, '{"jsonrpc":"2.0","id":1,"method":"aria2.getVersion","params":[]}')).code
+    // 伪造回环 Host + 不带 token：Host 不再是鉴权依据，必须因缺少 token 被拒
+    forgedHost = await rpcReq(rpcUrl, { Host: '127.0.0.1' }, '{"jsonrpc":"2.0","id":1,"method":"aria2.getVersion","params":[]}')
+    withToken = await rpcReq(rpcUrl, {}, '{"jsonrpc":"2.0","id":1,"method":"aria2.getVersion","params":["token:s3cret"]}')
   }
   rpc.kill('SIGKILL')
-  check('RPC 拒绝跨站 Origin / 非回环 Host', rpcStatus === 403 && rpcStatus2 === 403, `origin=${rpcStatus} host=${rpcStatus2}`)
+  check('RPC 拒绝跨站 Origin', originCode === 403, `origin=${originCode}`)
+  check('RPC 伪造回环 Host 不能绕过 token 校验', forgedHost.code === 200 && /Unauthorized/i.test(forgedHost.text), `code=${forgedHost.code} body=${forgedHost.text.slice(0, 120)}`)
+  check('RPC 正确 token 可正常调用', withToken.code === 200 && /"result"/.test(withToken.text), `code=${withToken.code} body=${withToken.text.slice(0, 120)}`)
 
   // 18. 内核下载 fail-closed（无 SHA256SUMS 拒绝）
   const kd = await import('../lib/kernel.js')

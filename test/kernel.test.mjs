@@ -71,6 +71,48 @@ test('ensureKernelBinary：本地没有 → 从 Release 下载 → 缓存复用'
   }
 })
 
+test('ensureKernelBinary：缓存摘要缺失/格式错误/不匹配 → 丢弃缓存重新下载', async (t) => {
+  if (process.platform === 'win32') return t.skip('假内核是 POSIX shebang 脚本，Windows 不能直接执行')
+  const payload = fakeKernelScript('0.6.0')
+  const sum = createHash('sha256').update(payload).digest('hex')
+  const server = await startFileServer({ payload })
+  const root = await makeTempDir()
+  const stateDir = path.join(root, 'state')
+  const fetchImpl = async (url, init) => {
+    if (String(url).endsWith('/SHA256SUMS')) {
+      return { ok: true, status: 200, text: async () => `${sum}  ${kernelAssetName()}\n` }
+    }
+    return fetch(url, init)
+  }
+  try {
+    // 首次下载：写入缓存与 sidecar 摘要
+    const first = await ensureKernelBinary({ config: { kernelDownloadBase: server.url }, stateDir, localResolver: () => '', fetchImpl })
+    assert.equal(first.source, 'download')
+    const cached = kernelCachePath(stateDir)
+    assert.match(await fsp.readFile(`${cached}.sha256`, 'utf8'), /^[a-f0-9]{64}\s/)
+
+    // 摘要缺失：缺失不等于可信，必须丢弃缓存重新下载
+    await fsp.rm(`${cached}.sha256`, { force: true })
+    const missing = await ensureKernelBinary({ config: { kernelDownloadBase: server.url }, stateDir, localResolver: () => '', fetchImpl })
+    assert.equal(missing.source, 'download', '摘要缺失时应重新下载而不是复用缓存')
+    assert.ok(await fsp.readFile(`${cached}.sha256`, 'utf8'), '重新下载后应补回摘要记录')
+
+    // 摘要格式错误：同样视为不可信，重新下载
+    await fsp.writeFile(`${cached}.sha256`, 'not-a-valid-digest\n')
+    const malformed = await ensureKernelBinary({ config: { kernelDownloadBase: server.url }, stateDir, localResolver: () => '', fetchImpl })
+    assert.equal(malformed.source, 'download', '摘要格式错误时应重新下载')
+
+    // 缓存内容被篡改（摘要不匹配）：重新下载并恢复原内容
+    await fsp.appendFile(cached, 'tampered')
+    const tampered = await ensureKernelBinary({ config: { kernelDownloadBase: server.url }, stateDir, localResolver: () => '', fetchImpl })
+    assert.equal(tampered.source, 'download', '缓存内容与摘要不一致时应重新下载')
+    assert.deepEqual(await fsp.readFile(cached), payload)
+  } finally {
+    await server.close()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
 test('ensureKernelBinary：下载失败 → 返回空 binary + error（不抛异常）', async () => {
   const server = await startFileServer({ payload: makePayload(1024) })
   const root = await makeTempDir()

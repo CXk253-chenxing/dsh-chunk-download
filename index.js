@@ -664,6 +664,14 @@ export function apply(ctx, config = {}) {
       createdAt: t.createdAt || null,
       startedAt: t.startedAt || null,
       completedAt: t.completedAt || null,
+      // 探测耗时（主源/镜像探测 + H1/H2 测速，毫秒）：不属于传输时间
+      probeMs: Number(t.probeMs) || 0,
+      // 总下载时间（毫秒）= 完成时间 - 开始时间 - 探测耗时（未完成时为 null）
+      downloadMs: (() => {
+        if (!t.startedAt || !t.completedAt) return null
+        const wall = new Date(t.completedAt).getTime() - new Date(t.startedAt).getTime()
+        return Math.max(0, wall - (Number(t.probeMs) || 0))
+      })(),
       speedLimit: t.options?.speedLimit ?? 0,
       checksum: t.options?.checksum || t.options?.sha256 || '',
       httpMode: t.options?.httpMode || '',

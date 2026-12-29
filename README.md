@@ -109,22 +109,22 @@ node bench/real.mjs <url> --conn 1,4,8,16        # 真实网络：对比不同�
 
 ## 安全
 
-- **SSRF 防护（默认关闭）**：默认允许访问内网/回环（局域网 NAS、split-DNS 域名、解析器返回的内网地址都能正常下载）；`blockPrivateNetwork: true` / `--block-private` / `TTS_BLOCK_PRIVATE_NETWORK=1` 启用后拒绝私网/回环/链路本地/云元数据/CGNAT 目标，覆盖重定向、HLS/DASH 分片、Metalink 镜像；拨号按解析 IP 防 DNS 重绑定；启用后可用 `allowPrivateNetwork: true` / `--allow-private` 显式放行（回环源任务默认允许回环）。
+- **SSRF 防护（默认关闭）**：默认允许访问内网/回环（局域网 NAS、split-DNS 域名、解析器返回的内网地址都能正常下载）；`blockPrivateNetwork: true` / `--block-private` / `TTS_BLOCK_PRIVATE_NETWORK=1` 启用后拒绝私网/回环/链路本地/云元数据/CGNAT 目标，覆盖重定向、HLS/DASH 分片、Metalink 镜像、FTP/FTPS/SFTP 目标与 Webhook 回调（含重定向）；拨号按解析 IP 防 DNS 重绑定；启用后可用 `allowPrivateNetwork: true` / `--allow-private` 显式放行（回环源任务默认允许回环）。使用代理时最终目标由代理解析，本地检查不能保证代理侧解析结果，严格模式请只使用可信代理。
 - **HTML/分享页防误下**：已知网盘/视频分享页未安装解析器且探测到 HTML 时任务明确失败并提示需要解析器；`allowHTML` 显式放行；`.html/.htm` 链接视为用户明确要网页。
 - **文件名与路径**：`filename` 只接受纯文件名（拒绝路径分隔符、`..`、控制字符、Windows 非法字符与保留设备名）；`dir`、`verify path`、`export`、`remove` 删除路径都受 `allowedDirRoots` 约束，realpath 校验；写入前拒绝符号链接。
-- **白名单 fail-closed**：`allowedDirRoots` / `allowedLocalRoots` 显式配置含空项/非合法值/全部失效时拒绝启动；内核 `--allow-dir` 同样 fail-closed。插件启动内核时传 `--dir <options.dir>` 与 `--allow-dir <allowedDirRoots>`；`passAllowDir: false` 可关闭 allow-dir 参数（兼容不支持该参数的旧内核）。
+- **白名单 fail-closed**：`allowedDirRoots` / `allowedLocalRoots` 显式配置含空项/非合法值/全部失效时拒绝启动；内核 `--allow-dir` 同样 fail-closed，并按**真实路径**校验（解析目标目录及所有已存在父目录的符号链接，白名单内指向外部的符号链接目录会被拒绝）。插件启动内核时传 `--dir <options.dir>` 与 `--allow-dir <allowedDirRoots>`；`passAllowDir: false` 可关闭 allow-dir 参数（兼容不支持该参数的旧内核）。
 - **请求头**：拒绝 `Host`/`Content-Length`/`Transfer-Encoding` 等危险头与 CR/LF；数量/大小上限；`probe` 的 headers 同样校验。
 - **Web 路由**：同源/回环校验，`Sec-Fetch-Site: cross-site` 拒绝；带 `Origin` 时必须同源；可选 `webToken`；`ui-log` 单行化并限大小。
-- **供应链**：内核 Release 的 `SHA256SUMS` 强制校验（缺失/不匹配默认拒绝，`allowUnverifiedKernel` 显式放行；自定义下载源也校验）；内核必须自报版本；缓存摘要复核；Node 安装校验 `SHASUMS256.txt`。
-- **内核侧**：SFTP 默认校验 `~/.ssh/known_hosts`（缺失即拒绝，仅 `sshInsecureIgnoreHostKey` 跳过）；解压防 Zip Slip/符号链接/覆盖已有文件/条目数上限；跨主机子请求不发送敏感头，重定向上限并跨域剥离；HLS/DASH 分片数/大小/并发上限；ffmpeg 使用临时文件 + `-nostdin` + `-protocol_whitelist file,pipe`；aria2 RPC 拒绝跨站 Origin、非回环 Host（无 secret 时）与非法 JSONP。
-- **安全回归**：`node scripts/security-attack.mjs` 覆盖 24 项攻击场景（路径遍历、符号链接、白名单、请求头、协议防呆等）。
+- **供应链**：内核 Release 的 `SHA256SUMS` 强制校验（缺失/不匹配默认拒绝，`allowUnverifiedKernel` 显式放行；自定义下载源也校验）；内核必须自报版本；缓存摘要严格校验（`.sha256` 缺失/格式错误/不匹配都丢弃缓存重新下载）；下载先在临时文件完成哈希与版本校验，通过后才原子发布到缓存路径；Node 安装校验 `SHASUMS256.txt`。
+- **内核侧**：SFTP 默认校验 `~/.ssh/known_hosts`（缺失即拒绝，仅 `sshInsecureIgnoreHostKey` 跳过）；解压防 Zip Slip/符号链接/覆盖已有文件/条目数上限；跨主机子请求不发送敏感头，重定向上限并跨域剥离；HLS/DASH 分片数/大小/并发上限；ffmpeg 使用临时文件 + `-nostdin` + `-protocol_whitelist file,pipe`；aria2 RPC 拒绝跨站 Origin 与非法 JSONP；非回环监听必须配置 secret（启动阶段 fail-closed），不再用 Host 头做访问控制。
+- **安全回归**：`node scripts/security-attack.mjs` 覆盖 27 项攻击场景（路径遍历、符号链接、白名单、请求头、协议防呆等）。
 
 ## 测试
 
 ```bash
 npm run check                         # JS 语法检查
 npm test                              # 插件/内核客户端/客户端逻辑/UI 渲染
-node scripts/security-attack.mjs      # 24 项安全回归
+node scripts/security-attack.mjs      # 27 项安全回归
 node bench/speedup.mjs 4              # 限速加速基准
 
 cd rust && cargo test --release && cargo clippy --release
