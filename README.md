@@ -115,7 +115,7 @@ node bench/real.mjs <url> --conn 1,4,8,16        # 真实网络：对比不同�
 - **白名单 fail-closed**：`allowedDirRoots` / `allowedLocalRoots` 显式配置含空项/非合法值/全部失效时拒绝启动；内核 `--allow-dir` 同样 fail-closed，并按**真实路径**校验（解析目标目录及所有已存在父目录的符号链接，白名单内指向外部的符号链接目录会被拒绝）。插件启动内核时传 `--dir <options.dir>` 与 `--allow-dir <allowedDirRoots>`；`passAllowDir: false` 可关闭 allow-dir 参数（兼容不支持该参数的旧内核）。
 - **请求头**：拒绝 `Host`/`Content-Length`/`Transfer-Encoding` 等危险头与 CR/LF；数量/大小上限；`probe` 的 headers 同样校验。
 - **Web 路由**：同源/回环校验，`Sec-Fetch-Site: cross-site` 拒绝；带 `Origin` 时必须同源；可选 `webToken`；`ui-log` 单行化并限大小。
-- **供应链**：内核 Release 的 `SHA256SUMS` 强制校验（缺失/不匹配默认拒绝，`allowUnverifiedKernel` 显式放行；自定义下载源也校验）；内核必须自报版本；缓存摘要严格校验（`.sha256` 缺失/格式错误/不匹配都丢弃缓存重新下载）；下载先在临时文件完成哈希与版本校验，通过后才原子发布到缓存路径；Node 安装校验 `SHASUMS256.txt`。
+- **供应链**：内核 Release 的 `SHA256SUMS` 强制校验（缺失/不匹配默认拒绝，`allowUnverifiedKernel` 显式放行；自定义下载源也校验）；内核必须自报版本；缓存摘要严格校验（`.sha256` 缺失/格式错误/不匹配都丢弃缓存重新下载）；下载先在临时文件完成哈希与版本校验，再在同进程互斥 + 跨进程文件锁保护下发布到缓存路径并写入 sidecar（`allowUnverifiedKernel` 放行时也记录自算摘要供后续缓存完整性校验，避免重复下载）；Node 安装校验 `SHASUMS256.txt`。
 - **内核侧**：SFTP 默认校验 `~/.ssh/known_hosts`（缺失即拒绝，仅 `sshInsecureIgnoreHostKey` 跳过）；解压防 Zip Slip/符号链接/覆盖已有文件/条目数上限；跨主机子请求不发送敏感头，重定向上限并跨域剥离；HLS/DASH 分片数/大小/并发上限；ffmpeg 使用临时文件 + `-nostdin` + `-protocol_whitelist file,pipe`；aria2 RPC 拒绝跨站 Origin 与非法 JSONP；非回环监听必须配置 secret（启动阶段 fail-closed），不再用 Host 头做访问控制。
 - **安全回归**：`node scripts/security-attack.mjs` 覆盖 27 项攻击场景（路径遍历、符号链接、白名单、请求头、协议防呆等）。
 

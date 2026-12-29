@@ -113,6 +113,82 @@ test('ensureKernelBinary：缓存摘要缺失/格式错误/不匹配 → 丢弃�
   }
 })
 
+test('ensureKernelBinary：allowUnverifiedKernel 无 SHA256SUMS 时也写 sidecar，后续复用缓存不重下', async (t) => {
+  if (process.platform === 'win32') return t.skip('假内核是 POSIX shebang 脚本，Windows 不能直接执行')
+  const payload = fakeKernelScript('0.6.0')
+  const server = await startFileServer({ payload }) // startFileServer 不提供 SHA256SUMS（404/其它）
+  const root = await makeTempDir()
+  const stateDir = path.join(root, 'state')
+  // 构造只给二进制、不给 SHA256SUMS 的 fetchImpl
+  const buf = payload
+  const fetchImpl = async (url) => {
+    if (String(url).includes('SHA256SUMS')) return { ok: false, status: 404, text: async () => '' }
+    return { ok: true, status: 200, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) }
+  }
+  let downloads = 0
+  const countingFetch = async (url, init) => {
+    if (!String(url).includes('SHA256SUMS')) downloads += 1
+    return fetchImpl(url, init)
+  }
+  try {
+    const cfg = { kernelDownloadBase: 'https://example.invalid/releases', allowUnverifiedKernel: true }
+    const first = await ensureKernelBinary({ config: cfg, stateDir, localResolver: () => '', fetchImpl: countingFetch })
+    assert.equal(first.source, 'download')
+    assert.equal(downloads, 1)
+    // sidecar 已写入（自算摘要作为本地缓存完整性记录）
+    assert.match(await fsp.readFile(`${first.binary}.sha256`, 'utf8'), /^[a-f0-9]{64}\s/)
+    const second = await ensureKernelBinary({ config: cfg, stateDir, localResolver: () => '', fetchImpl: countingFetch })
+    assert.equal(second.source, 'cache', '第二次应复用缓存而不是每次重下')
+    assert.equal(downloads, 1, 'allowUnverifiedKernel 放行后缓存可复用，不应重复下载')
+  } finally {
+    await server.close()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('ensureKernelBinary：并发同 stateDir 串行化 + 锁与临时文件无残留 + localResolver 指向缓存不绕过摘要校验', async (t) => {
+  if (process.platform === 'win32') return t.skip('假内核是 POSIX shebang 脚本，Windows 不能直接执行')
+  const payload = fakeKernelScript('0.6.0')
+  const sum = createHash('sha256').update(payload).digest('hex')
+  const server = await startFileServer({ payload })
+  const root = await makeTempDir()
+  const stateDir = path.join(root, 'state')
+  let downloads = 0
+  const fetchImpl = async (url) => {
+    if (String(url).includes('SHA256SUMS')) return { ok: true, status: 200, text: async () => `${sum}  ${kernelAssetName()}\n` }
+    downloads += 1
+    return { ok: true, status: 200, arrayBuffer: async () => payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength) }
+  }
+  try {
+    const cfg = { kernelDownloadBase: server.url }
+    // 预放超过 1 小时的陈旧临时残片，验证会被清扫
+    const cacheDir = path.dirname(kernelCachePath(stateDir))
+    await fsp.mkdir(cacheDir, { recursive: true })
+    const staleTmp = `${kernelCachePath(stateDir)}.download-99999-stale`
+    await fsp.writeFile(staleTmp, 'stale')
+    const oldTime = new Date(Date.now() - 2 * 3600 * 1000)
+    await fsp.utimes(staleTmp, oldTime, oldTime)
+
+    // 并发两次调用同一 stateDir：都被串行化，只下一次，另一个直接复用缓存
+    const [a, b] = await Promise.all([
+      ensureKernelBinary({ config: cfg, stateDir, localResolver: () => '', fetchImpl }),
+      ensureKernelBinary({ config: cfg, stateDir, localResolver: () => '', fetchImpl }),
+    ])
+    assert.ok(a.source === 'download' && b.source === 'cache' || a.source === 'cache' && b.source === 'download', `a=${a.source} b=${b.source}`)
+    assert.equal(downloads, 1)
+    const entries = await fsp.readdir(cacheDir)
+    assert.ok(!entries.some((n) => n.includes('.download-') || n.includes('.sha256.tmp-') || n.endsWith('.lock')), `残留临时/锁文件: ${entries}`)
+
+    // localResolver 返回缓存路径本身：缓存被篡改时不允许绕过 .sha256 严格检查
+    await fsp.appendFile(kernelCachePath(stateDir), 'corrupt-by-external')
+    const tampered = await ensureKernelBinary({ config: cfg, stateDir, localResolver: () => kernelCachePath(stateDir), fetchImpl })
+    assert.equal(tampered.source, 'download', 'localResolver 返回缓存路径也不能跳过摘要校验')
+  } finally {
+    await server.close()
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
 test('ensureKernelBinary：下载失败 → 返回空 binary + error（不抛异常）', async () => {
   const server = await startFileServer({ payload: makePayload(1024) })
   const root = await makeTempDir()

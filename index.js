@@ -664,17 +664,14 @@ export function apply(ctx, config = {}) {
       createdAt: t.createdAt || null,
       startedAt: t.startedAt || null,
       completedAt: t.completedAt || null,
-      // 探测耗时（主源/镜像探测 + H1/H2 测速，毫秒）：不属于传输时间
-      probeMs: Number(t.probeMs) || 0,
-      // 总下载时间（毫秒）= 完成时间 - 开始时间 - 探测耗时（未完成时为 null）
-      downloadMs: (() => {
-        if (!t.startedAt || !t.completedAt) return null
-        const wall = new Date(t.completedAt).getTime() - new Date(t.startedAt).getTime()
-        return Math.max(0, wall - (Number(t.probeMs) || 0))
-      })(),
+      // 最近一次运行 HTTP 探测耗时（毫秒），不含在 downloadMs 内（非有限数值一律归零）
+      probeMs: Number.isFinite(Number(t.probeMs)) ? Math.max(0, Number(t.probeMs)) : 0,
+      // 本次运行的数据传输阶段耗时（毫秒），由内核直接计时：不含探测、文件准备、排队/暂停与后处理
+      downloadMs: Number.isFinite(Number(t.downloadMs)) && Number(t.downloadMs) > 0 ? Number(t.downloadMs) : null,
       speedLimit: t.options?.speedLimit ?? 0,
       checksum: t.options?.checksum || t.options?.sha256 || '',
-      httpMode: t.options?.httpMode || '',
+      // 展示本次实际使用的协议（auto 测速结果写在 appliedHttpMode，不污染 options.httpMode）
+      httpMode: t.appliedHttpMode || t.options?.httpMode || '',
       // 0.6.0 新增：后处理结果 / 自动做种状态
       postStatus: t.postStatus || null,
       extractedDir: t.extractedDir || null,

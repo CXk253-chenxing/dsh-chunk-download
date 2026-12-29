@@ -4,6 +4,15 @@
 
 ## [未发布]
 
+- **联合回归审查追加修复（子代理 ×3 + 主会话交叉核查）**：
+  - 缓存：跨进程 `.lock` + 同进程按路径串行锁，杜绝两进程同时改同一缓存时“读新二进制+旧 sidecar 误判篡改删对方文件”（实测两进程竞争复现已修复）；`allowUnverifiedKernel` 无 SHA256SUMS 放行时也写入自算 SHA256 sidecar，避免每次启动重下并反复发“内核下载完成”通知；临时文件名改用 `randomUUID`，sidecar 发布失败清理全部临时文件与不完整二进制，`downloadKernelTemp` 写失败自清；启动时清扫超过 1 小时的残留临时文件；Windows 下旧缓存被运行中进程占用（EPERM）导致覆盖失败时回落复用完整可用的旧缓存；`localResolver` 返回缓存路径时不再绕过 sidecar 校验。
+  - 测速/计时：`Options.HTTPMode` 不再被自动测速结果持久化（自动选择写 `AppliedHTTPMode`，插件快照 `httpMode` 展示实际使用协议），Retry/Resume/重启后不会被固化绕过重选；测速两路全失败（`decided=false`）返回跳过而非把回退 H1 当结论固化；http→https 302 大文件按跟随重定向后的最终 HTTPS URL 测速；`h2Prefs` 容量严格封顶 256（超限时淘汰最旧项）；计时改为每次运行清零 + defer 兜底更新 `probeMs`，并由内核直接计时传输阶段 `DownloadMs`（不含探测、文件准备/续传校验、排队/暂停与后处理），插件快照 `downloadMs`/`probeMs` 做有限数值防护。
+  - 安全（内核侧复核发现）：
+    - RPC：未设 secret 的回环监听仍拒绝非回环 `Host` 与 `Sec-Fetch-Site: cross-site`（专门防浏览器 DNS rebinding 经无 `Origin` 的 GET/JSONP 执行并跨域读结果）；配置了 secret 时鉴权只认 token、与 `Host` 完全无关（伪造回环 Host 不能免 token）；`rpcListenIsLoopback` 统一大小写/zone/空值规范化。
+    - allow-dir：`Options.RelDir` 外部输入绕过修复（`Add` 与 FTP 落盘都对 `RelDir` 拼出的子目录做 `SafeSubDir` + `CheckAllowedDir` + `checkNoSymlinkChain`，先检查再 `MkdirAll`）；`RealPath` 对 `ELOOP` 等非“不存在”错误 fail-closed。
+    - `setdir`：先按白名单校验再做目录创建；空 `dir` 重置默认目录也受白名单约束（拒绝时不改 saved 配置与运行状态）。
+    - SSRF：FTP 目录树与 HTTP 递归解析传入当前引擎的 SSRF 配置（修复 `serve --block-private` 下 `resolve` 阶段丢引擎级开关连内网 FTP/HTTP 的问题）；导出的 `RunPostProcess` 尊重 `task.Options.BlockPrivateNetwork`；webhook `allowLoopback` 收紧为仅在 `allowPrivate` 时放行，避免回环源任务拿任意本地端口当回调跳板；webhook Transport 改为克隆 `DefaultTransport`（保留环境代理、超时与 HTTP/2 默认值）并在结束后 `CloseIdleConnections`，消除连接/goroutine 泄漏。
+
 - **下载速度**：H1/H2 小样本测速不再拖慢小文件下载——仅对 HTTPS 且 ≥32MiB 的文件测速，同一 host 的结论缓存 30 分钟复用，小文件直接跳过测速；关闭 SSRF 防护（默认）时不再为每个请求挂 Proxy 钩子与 DNS 预解析；探测耗时单独记入 `probeMs`，任务快照新增 `downloadMs`（总时间 - 探测时间，探测不计入下载时间）。
 - **安全**：
   - aria2 RPC：独立 `tts-kernel rpc` 启动阶段拒绝“非回环监听 + 空 secret”（fail-closed）；不再用客户端可伪造的 Host 头判断远程访问，JSONP 只允许真实回环连接（`RemoteAddr`）；新增伪造回环 Host 与无 Host 的 HTTP/1.0 请求测试。
