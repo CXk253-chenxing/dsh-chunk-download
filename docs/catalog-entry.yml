@@ -1,6 +1,7 @@
 url: https://github.com/CXk253-chenxing/dsh-chunk-download
 name: CXk253-chenxing/dsh-chunk-download
 category: tools
+tarball: https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1.tgz
 description:
   en: >-
     Multi-protocol downloader for DeepSeek Harness with a Go kernel (TTS Kernel) and Rust tools.

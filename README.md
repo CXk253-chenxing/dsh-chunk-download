@@ -27,7 +27,7 @@
 ```bash
 dsh plugin --profile <profile> add dsh-chunk-dl
 # 或固定版本
-dsh plugin --profile <profile> add dsh-chunk-dl@0.6.0
+dsh plugin --profile <profile> add dsh-chunk-dl@0.6.1
 ```
 
 **从 GitHub 安装** — 直接装仓库源码（需要本机有 git / pnpm），或装 GitHub Release 上的离线包（三选一：无内核 / Linux arm64 内核 / Windows x86 内核）：
@@ -36,9 +36,9 @@ dsh plugin --profile <profile> add dsh-chunk-dl@0.6.0
 # 仓库源码
 dsh plugin --profile <profile> add github:CXk253-chenxing/dsh-chunk-download
 # GitHub Release 离线包（按需三选一）
-dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.0/dsh-chunk-download-0.6.0.tgz
-dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.0/dsh-chunk-download-0.6.0-linux-arm64-kernel.tar.gz
-dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.0/dsh-chunk-download-0.6.0-win32-x86-kernel.tar.gz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1.tgz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1-linux-arm64-kernel.tar.gz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1-win32-x86-kernel.tar.gz
 ```
 
 安装完成后在插件面板启用即可；更新时先卸载再重新安装（或安装新版本）。
@@ -135,7 +135,7 @@ cd tts-kernel && go vet ./... && go test -count=1 ./...
 - 内核测试包含各协议与 NDJSON/aria2 e2e；ED2K 真实网络用例需 `DSH_E2E_ED2K_LINK`，未设置时跳过。
 - 测试结果与基准数据随环境变化；发布前以当前仓库输出为准。
 
-**本次发布验证（2026-12-29，aarch64 Linux / Android proot）**：`npm test` **56/56**（含本机临时安装 React 19 的渲染用例）、`npm run check` 通过、安全回归 **24/24**、Rust **7/7** + clippy 0、内核 **151** 个测试全绿 + 全协议 e2e **16/16**；本地限速基准 **7.32×**（16.42s → 2.24s）。公网 92.33MB 文件：Tuna 48 连接 **17.24MB/s**、Aliyun 32 连接 **9.65MB/s**；2026-12-28 同环境峰值分别为 **45.73MB/s** / **31.72MB/s**（环境测速 331.27Mbps，CDN/时段波动明显）。
+**本次发布验证（2026-12-30，aarch64 Linux / Android proot）**：`npm test` **59** 项（**58** 通过 + 1 项未装 React 跳过）、`npm run check` 通过、安全回归 **27/27**、Rust **7/7** + clippy 0、内核 **171** 个测试全绿 + 全协议 e2e **16/16**；本地限速基准 **7.32×**（16.42s → 2.24s，0.6.0 同环境测得）。公网 92.33MB 文件（0.6.0 发布前复测）：Tuna 48 连接 **17.24MB/s**、Aliyun 32 连接 **9.65MB/s**；2026-12-28 同环境峰值分别为 **45.73MB/s** / **31.72MB/s**（环境测速 331.27Mbps，CDN/时段波动明显）。
 
 ## 文档
 

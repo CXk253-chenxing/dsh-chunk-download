@@ -8,6 +8,9 @@ import path from 'node:path'
 import { ensureKernelBinary, resolveKernelBinary, kernelAssetName, kernelCachePath, platformKey, DEFAULT_KERNEL_VERSION, parseKernelVersion, isKernelVersionCompatible, KernelClient } from '../lib/kernel.js'
 import { makePayload, makeTempDir, startFileServer } from './helpers.mjs'
 
+// 假内核的版本要与插件默认期望的内核版本一致，否则默认配置下会被版本兼容检查判为不兼容。
+const FAKE_DEFAULT_KERNEL_VERSION = DEFAULT_KERNEL_VERSION.replace(/^v/, '')
+
 // 测试隔离：宿主的 TTS_KERNEL / DSH_DL_KERNEL 会把 ensureKernelBinary 的 source 从 local 变成 config，
 // 让「localResolver 自造内核」的用例（例如 ensureKernelBinary 的 source=local 断言）依赖外部环境。这里统一清掉并在进程退出时恢复；
 // 需要测试环境变量优先级的用例自己在用例内设置并恢复。
@@ -32,7 +35,7 @@ function fakeKernelScript(version) {
 
 test('ensureKernelBinary：本地没有 → 从 Release 下载 → 缓存复用', async (t) => {
   if (process.platform === 'win32') return t.skip('假内核是 POSIX shebang 脚本，Windows 不能直接执行')
-  const payload = fakeKernelScript('0.6.0') // >1MB 且是可执行脚本（能响应 version）
+  const payload = fakeKernelScript(FAKE_DEFAULT_KERNEL_VERSION) // >1MB 且是可执行脚本（能响应 version）
   const sum = createHash('sha256').update(payload).digest('hex')
   const server = await startFileServer({ payload })
   const root = await makeTempDir()
@@ -73,7 +76,7 @@ test('ensureKernelBinary：本地没有 → 从 Release 下载 → 缓存复用'
 
 test('ensureKernelBinary：缓存摘要缺失/格式错误/不匹配 → 丢弃缓存重新下载', async (t) => {
   if (process.platform === 'win32') return t.skip('假内核是 POSIX shebang 脚本，Windows 不能直接执行')
-  const payload = fakeKernelScript('0.6.0')
+  const payload = fakeKernelScript(FAKE_DEFAULT_KERNEL_VERSION)
   const sum = createHash('sha256').update(payload).digest('hex')
   const server = await startFileServer({ payload })
   const root = await makeTempDir()
@@ -115,7 +118,7 @@ test('ensureKernelBinary：缓存摘要缺失/格式错误/不匹配 → 丢弃�
 
 test('ensureKernelBinary：allowUnverifiedKernel 无 SHA256SUMS 时也写 sidecar，后续复用缓存不重下', async (t) => {
   if (process.platform === 'win32') return t.skip('假内核是 POSIX shebang 脚本，Windows 不能直接执行')
-  const payload = fakeKernelScript('0.6.0')
+  const payload = fakeKernelScript(FAKE_DEFAULT_KERNEL_VERSION)
   const server = await startFileServer({ payload }) // startFileServer 不提供 SHA256SUMS（404/其它）
   const root = await makeTempDir()
   const stateDir = path.join(root, 'state')
@@ -148,7 +151,7 @@ test('ensureKernelBinary：allowUnverifiedKernel 无 SHA256SUMS 时也写 sideca
 
 test('ensureKernelBinary：并发同 stateDir 串行化 + 锁与临时文件无残留 + localResolver 指向缓存不绕过摘要校验', async (t) => {
   if (process.platform === 'win32') return t.skip('假内核是 POSIX shebang 脚本，Windows 不能直接执行')
-  const payload = fakeKernelScript('0.6.0')
+  const payload = fakeKernelScript(FAKE_DEFAULT_KERNEL_VERSION)
   const sum = createHash('sha256').update(payload).digest('hex')
   const server = await startFileServer({ payload })
   const root = await makeTempDir()

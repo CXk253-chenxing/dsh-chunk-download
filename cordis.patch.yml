@@ -11,7 +11,7 @@
         kernelDownloadBase: ''
         # 内核版本 pin（默认固定到当前适配版本；置空 = 跟 latest）
         # 兼容性：同主版本（0.x 同次版本）的内核都接受（非破坏性更新）
-        kernelVersion: 'v0.6.0'
+        kernelVersion: 'v0.6.1'
         # 允许写入/校验的目录根（留空 = 常见目录：dir / 用户目录 / 临时目录 / 手机存储；/etc 等拒绝）
         allowedDirRoots: []
         # 允许作为本地 .torrent/.meta4 源路径的目录根（留空 = 同 allowedDirRoots）

@@ -27,7 +27,7 @@
 ```bash
 dsh plugin --profile <profile> add dsh-chunk-dl
 # or pin a version
-dsh plugin --profile <profile> add dsh-chunk-dl@0.6.0
+dsh plugin --profile <profile> add dsh-chunk-dl@0.6.1
 ```
 
 **From GitHub** — install the repository directly (requires git / pnpm), or install one of the GitHub Release packages (no-kernel / Linux arm64 kernel / Windows x86 kernel):
@@ -36,9 +36,9 @@ dsh plugin --profile <profile> add dsh-chunk-dl@0.6.0
 # repository source
 dsh plugin --profile <profile> add github:CXk253-chenxing/dsh-chunk-download
 # GitHub Release packages (pick one)
-dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.0/dsh-chunk-download-0.6.0.tgz
-dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.0/dsh-chunk-download-0.6.0-linux-arm64-kernel.tar.gz
-dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.0/dsh-chunk-download-0.6.0-win32-x86-kernel.tar.gz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1.tgz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1-linux-arm64-kernel.tar.gz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1-win32-x86-kernel.tar.gz
 ```
 
 After installation, enable the plugin in the plugin panel; to update, uninstall and reinstall (or install the newer version).
@@ -135,7 +135,7 @@ cd tts-kernel && go vet ./... && go test -count=1 ./...
 - Kernel tests include protocol and NDJSON/aria2 e2e; the real-network ED2K case requires `DSH_E2E_ED2K_LINK` and is skipped otherwise.
 - Test and benchmark numbers vary by environment; use the current repository output before a release.
 
-**Release verification (2026-12-29, aarch64 Linux / Android proot)**: `npm test` **56/56** (including the React 19 render case), `npm run check` passed, security regression **24/24**, Rust **7/7** with clippy clean, kernel **151** tests green with all-protocol e2e **16/16**; local throttled benchmark **7.32×** (16.42s → 2.24s). Public 92.33MB file: Tuna 48 connections **17.24MB/s**, Aliyun 32 connections **9.65MB/s**; the 2026-12-28 peaks in the same environment were **45.73MB/s** / **31.72MB/s** (environment speed test 331.27Mbps; CDN/time-of-day variance is significant).
+**Release verification (2026-12-30, aarch64 Linux / Android proot)**: `npm test` **59** tests (**58** passed + 1 skipped without React), `npm run check` passed, security regression **27/27**, Rust **7/7** with clippy clean, kernel **171** tests green with all-protocol e2e **16/16**; local throttled benchmark **7.32×** (16.42s → 2.24s, measured under 0.6.0 in the same environment). Public 92.33MB file (retested before 0.6.0 release): Tuna 48 connections **17.24MB/s**, Aliyun 32 connections **9.65MB/s**; the 2026-12-28 peaks in the same environment were **45.73MB/s** / **31.72MB/s** (environment speed test 331.27Mbps; CDN/time-of-day variance is significant).
 
 ## Docs
 

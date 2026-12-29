@@ -1,4 +1,4 @@
-# v0.6.0 · dsh-chunk-download
+# v0.6.1 · dsh-chunk-download
 
 **TTS Kernel（Go）+ Rust 工具驱动的 DSH 多协议下载插件**：HTTP/HTTPS、FTP/FTPS/FTPES、SFTP、Metalink、HLS（VOD + 直播）、DASH、BitTorrent、ED2K；分片并发、断点续传、多源镜像、限速、校验、解析器、后处理、aria2 JSON-RPC 兼容端点，以及工具栏/面板/通知/导出界面。
 
@@ -13,7 +13,7 @@
 ```bash
 dsh plugin --profile <profile> add dsh-chunk-dl
 # 或固定版本
-dsh plugin --profile <profile> add dsh-chunk-dl@0.6.0
+dsh plugin --profile <profile> add dsh-chunk-dl@0.6.1
 ```
 
 **从 GitHub 安装** — 直接装仓库源码（需要本机有 git / pnpm），或装 GitHub Release 上的离线包（三选一：无内核 / Linux arm64 内核 / Windows x86 内核）：
@@ -22,9 +22,9 @@ dsh plugin --profile <profile> add dsh-chunk-dl@0.6.0
 # 仓库源码
 dsh plugin --profile <profile> add github:CXk253-chenxing/dsh-chunk-download
 # GitHub Release 离线包（按需三选一）
-dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.0/dsh-chunk-download-0.6.0.tgz
-dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.0/dsh-chunk-download-0.6.0-linux-arm64-kernel.tar.gz
-dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.0/dsh-chunk-download-0.6.0-win32-x86-kernel.tar.gz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1.tgz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1-linux-arm64-kernel.tar.gz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1-win32-x86-kernel.tar.gz
 ```
 
 安装完成后在插件面板启用即可；更新时先卸载再重新安装（或安装新版本）。
@@ -67,11 +67,11 @@ dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-
 
 ## 接口
 
-- **NDJSON `serve`**（插件与内核之间）：`add`、`list`、`pause`、`resume`、`cancel`、`retry`、`remove`、`limit`、`resolve`、`version`、`btstats`、`extensions`、`register`、`unregister`、`rpc-start`、`rpc-status`、`rpc-stop`、`shutdown`；请求可带 `rid`，回执原样回显。
+- **NDJSON `serve`**（插件与内核之间）：`add`、`list`、`pause`、`resume`、`cancel`、`retry`、`remove`、`limit`、`resolve`、`getdir`、`setdir`、`version`、`btstats`、`extensions`、`register`、`unregister`、`rpc-start`、`rpc-status`、`rpc-stop`、`shutdown`；请求可带 `rid`，回执原样回显。
 - **MCP**：内核 `tts-kernel mcp` 提供 MCP stdio（JSON-RPC 2.0），工具 `download`、`status`、`wait`、`control`、`probe`、`resolve`、`bt`、`verify`、`extensions`、`protocols`、`config`、`rpc`；兼容 `chunk_download*` 别名。
 - **aria2 JSON-RPC**：`tts-kernel rpc` 独立进程，或通过 `chunk_download_rpc` / MCP `rpc` / NDJSON `rpc-start` 在运行中启停；默认 `127.0.0.1:6800/jsonrpc`，支持 `addUri`/`addTorrent`/`addMetalink`/`tellStatus`/`tellActive`/`tellWaiting`/`tellStopped`/`pause`/`unpause`/`remove`/`getGlobalStat`/`changeGlobalOption`/`system.multicall` 等；非回环监听强制要求 `secret`，回执只回 `secretSet`。
 - **Web 路由**：`/chunk-download/tasks`、`/chunk-download/control`、`/chunk-download/ui-log`（同源/回环校验，可选 `webToken`）。
-- **CLI（内核）**：`fetch | serve | rpc | mcp | detect | resolve | protocols | extensions | config | version`。
+- **CLI（内核）**：`fetch | serve | rpc | mcp | detect | resolve | protocols | extensions | config | dir | version`。
 - **平台**：`linux-arm64 / linux-x64 / linux-x86(386)`、`darwin-arm64 / darwin-x64`、`win32-x64 / win32-x86(386)`、`android-arm64 / android-x64`；Rust 工具预编译：`linux-arm64 / linux-x64 / android-arm64 / win32-x64 / win32-x86`（macOS 暂无预编译，可按 `docs/BUILDING.md` 自建；无 Rust 工具时 `probe` 回退 Go `detect`、`verify` 不可用、DASH 合并回退纯 Go/ffmpeg）。
 
 ## 测速
@@ -103,16 +103,23 @@ node bench/real.mjs <url> --conn 1,4,8,16        # 真实网络：对比不同�
 ## 安全
 
 - **SSRF 防护（默认关闭）**：默认允许访问内网/回环；`blockPrivateNetwork: true` / `--block-private` / `TTS_BLOCK_PRIVATE_NETWORK=1` 启用后拒绝私网/回环/链路本地/云元数据/CGNAT 目标，覆盖重定向、HLS/DASH 分片、Metalink 镜像、FTP/FTPS/SFTP 目标与 Webhook 回调（含重定向）；拨号按解析 IP 防 DNS 重绑定；启用后可用 `allowPrivateNetwork: true` / `--allow-private` 显式放行（回环源任务默认允许回环）。使用代理时最终目标由代理解析，本地检查不能保证代理侧解析结果，严格模式请只使用可信代理。
+- **Webhook 与解析**：Webhook Transport 复用默认 Transport 配置并在结束后关闭空闲连接（不泄漏连接/goroutine）；`allowLoopback` 仅在 `allowPrivate` 时放行；`serve --block-private` 下 `resolve` 的 FTP 目录树 / HTTP 递归也继承引擎级 SSRF 开关；导出的 `RunPostProcess` 尊重任务 `blockPrivateNetwork`。
 - **HTML/分享页防误下**：已知网盘/视频分享页未安装解析器且探测到 HTML 时任务明确失败并提示需要解析器；`allowHTML` 显式放行；`.html/.htm` 链接视为用户明确要网页。
-- **文件名与路径**：`filename` 只接受纯文件名（拒绝路径分隔符、`..`、控制字符、Windows 非法字符与保留设备名）；`dir`、`verify path`、`export`、`remove` 删除路径都受 `allowedDirRoots` 约束，realpath 校验；写入前拒绝符号链接。
+- **文件名与路径**：`filename` 只接受纯文件名（拒绝路径分隔符、`..`、控制字符、Windows 非法字符与保留设备名）；`dir`、`verify path`、`export`、`remove` 删除路径都受 `allowedDirRoots` 约束，realpath 校验；写入前拒绝符号链接；`relDir` 拼出的子目录在创建前做 `SafeSubDir` + `CheckAllowedDir` + 符号链接链校验（不再能绕过 `--allow-dir`）；`setdir` 先校验真实路径白名单再创建目录，拒绝时不影响已保存配置；`RealPath` 对符号链接环等错误 fail-closed。
 - **白名单 fail-closed**：`allowedDirRoots` / `allowedLocalRoots` 显式配置含空项/非合法值/全部失效时拒绝启动；内核 `--allow-dir` 同样 fail-closed，并按**真实路径**校验（解析目标目录及所有已存在父目录的符号链接，白名单内指向外部的符号链接目录会被拒绝）。
 - **请求头**：拒绝 `Host`/`Content-Length`/`Transfer-Encoding` 等危险头与 CR/LF；数量/大小上限；`probe` 的 headers 同样校验。
 - **Web 路由**：同源/回环校验，`Sec-Fetch-Site: cross-site` 拒绝；带 `Origin` 时必须同源；可选 `webToken`；`ui-log` 单行化并限大小。
 - **供应链**：内核 Release 的 `SHA256SUMS` 强制校验（缺失/不匹配默认拒绝，`allowUnverifiedKernel` 显式放行；自定义下载源也校验）；内核必须自报版本；缓存摘要严格校验（`.sha256` 缺失/格式错误/不匹配都丢弃缓存重新下载）；下载先在临时文件完成哈希与版本校验，通过后才原子发布到缓存路径；Node 安装校验 `SHASUMS256.txt`。
-- **内核侧**：SFTP 默认校验 `~/.ssh/known_hosts`（缺失即拒绝，仅 `sshInsecureIgnoreHostKey` 跳过）；解压防 Zip Slip/符号链接/覆盖已有文件/条目数上限；跨主机子请求不发送敏感头，重定向上限并跨域剥离；HLS/DASH 分片数/大小/并发上限；ffmpeg 使用临时文件 + `-nostdin` + `-protocol_whitelist file,pipe`；aria2 RPC 拒绝跨站 Origin 与非法 JSONP；非回环监听必须配置 secret（启动阶段 fail-closed），不再用 Host 头做访问控制。
+- **内核侧**：SFTP 默认校验 `~/.ssh/known_hosts`（缺失即拒绝，仅 `sshInsecureIgnoreHostKey` 跳过）；解压防 Zip Slip/符号链接/覆盖已有文件/条目数上限；跨主机子请求不发送敏感头，重定向上限并跨域剥离；HLS/DASH 分片数/大小/并发上限；ffmpeg 使用临时文件 + `-nostdin` + `-protocol_whitelist file,pipe`；aria2 RPC 拒绝跨站 Origin 与非法 JSONP；未设 secret 的回环监听拒绝非回环 `Host` 与 `Sec-Fetch-Site: cross-site`（防浏览器 DNS rebinding），配置 secret 时鉴权只认 token；非回环监听必须配置 secret（启动阶段 fail-closed）。
 - **安全回归**：`node scripts/security-attack.mjs` 覆盖 27 项攻击场景（路径遍历、符号链接、白名单、请求头、协议防呆等）。
 
-## 验证结果（2026-12-29）
+## 本次更新（v0.6.1，2026-12-30）
+
+- **内核 v0.6.1**：HTTP/1.1 与 HTTP/2 自动测速只对 HTTPS 且 ≥32MiB 的冷缓存文件执行（同一 host 结论缓存 30 分钟），小文件不再被测速拖慢；自动测速结果只写入展示字段 `appliedHttpMode`，不再持久化 `httpMode`；两路测速都失败时不固化结论；http→https 重定向后按最终 URL 测速；任务快照新增 `probeMs`、`downloadMs`（内核计时纯传输阶段，不含探测/准备/排队/后处理）、`appliedHttpMode`。安全：`relDir` 白名单绕过修复、解析阶段继承引擎级 SSRF 开关、Webhook Transport 复用与回环收口、aria2 RPC DNS rebinding 防护、`setdir` 先校验后创建、`RealPath` 符号链接环 fail-closed、`h2Prefs` 容量严格封顶 256。
+- **插件 v0.6.1**：默认 pin 内核 `v0.6.1`（`DEFAULT_KERNEL_VERSION` / `cordis.patch.yml` `kernelVersion` / README 安装命令同步）；测试适配新默认版本；缓存完整性、安全回归用例沿用并扩充。
+- **发布包**：GitHub Release 三包与 npm `dsh-chunk-dl@0.6.1`（只发布无内核包）；内核 Release 发布 9 个 `tts-kernel-*` 资产与 `SHA256SUMS`。
+
+## 验证结果（2026-12-30）
 
 ```bash
 npm run check                         # JS 语法检查
@@ -127,16 +134,18 @@ cd tts-kernel && go vet ./... && go test -count=1 ./...
 
 | 项目 | 结果 |
 | --- | --- |
-| 插件 `npm test` | **56/56**（含本机临时安装 React 19 的渲染用例；`npm run check` 通过） |
-| 安全回归 `security-attack.mjs` | **24/24** |
+| 插件 `npm test` | **59** 项（**58** 通过 + 1 项未装 React 跳过；`npm run check` 通过） |
+| 安全回归 `security-attack.mjs` | **27/27** |
 | Rust 工具 | **7/7**；`cargo clippy --release` 0 warning |
-| 内核 `go test -count=1 ./...` | **151** 个测试全绿；全协议 e2e **16/16**（NDJSON + aria2 RPC） |
-| 本地限速基准 | **7.32×**（16.42s → 2.24s） |
-| 公网实测 | 见上表；Tuna 48 连接 17.24MB/s、Aliyun 32 连接 9.65MB/s（2026-12-28 峰值 45.73 / 31.72MB/s） |
+| 内核 `go test -count=1 ./...` | **171** 个测试全绿；全协议 e2e **16/16**（NDJSON + aria2 RPC） |
+| 内核资产 | 9 个 `tts-kernel-*` 构建成功，`version` = 0.6.1（可运行平台实测），`SHA256SUMS` 9/9 |
+| 本地限速基准 | **7.32×**（16.42s → 2.24s；0.6.0 同环境测得，下载热路径未改） |
+| 公网实测 | 见上表；Tuna 48 连接 17.24MB/s、Aliyun 32 连接 9.65MB/s（0.6.0 发布前 2026-12-29 复测） |
 
 - `npm test` 使用回环 HTTP 文件服务器，不访问外网；未安装 React 时 UI 渲染用例跳过。
 - 内核测试包含各协议与 NDJSON/aria2 e2e；ED2K 真实网络用例需 `DSH_E2E_ED2K_LINK`，未设置时跳过。
 - 测试结果与基准数据随环境变化；发布前以当前仓库输出为准。
+- 内核 v0.6.1 发布资产：`tts-kernel-linux-{arm64,amd64,386}`、`tts-kernel-darwin-{arm64,amd64}`、`tts-kernel-windows-{amd64,386}.exe`、`tts-kernel-android-{arm64,amd64}` + `SHA256SUMS`，见 [tts-kernel v0.6.1](https://github.com/CXk253-chenxing/tts-kernel/releases/tag/v0.6.1)。
 
 ## 参考与致谢
 
@@ -150,9 +159,9 @@ cd tts-kernel && go vet ./... && go test -count=1 ./...
 
 ## 附件
 
-- `dsh-chunk-download-0.6.0.tgz` — 无内核包（与 npm 包 `dsh-chunk-dl@0.6.0` 内容相同；内置 `linux-arm64` / `linux-x64` / `android-arm64` / `win32-x64` / `win32-x86` Rust 工具；首次需要内核时按需下载）
-- `dsh-chunk-download-0.6.0-linux-arm64-kernel.tar.gz` — Linux arm64 内核包（无内核包 + `bin/linux-arm64/tts-kernel`）
-- `dsh-chunk-download-0.6.0-win32-x86-kernel.tar.gz` — Windows x86 内核包（无内核包 + `bin/win32-x86/tts-kernel.exe`）
+- `dsh-chunk-download-0.6.1.tgz` — 无内核包（与 npm 包 `dsh-chunk-dl@0.6.1` 内容相同；内置 `linux-arm64` / `linux-x64` / `android-arm64` / `win32-x64` / `win32-x86` Rust 工具；首次需要内核时按需下载）
+- `dsh-chunk-download-0.6.1-linux-arm64-kernel.tar.gz` — Linux arm64 内核包（无内核包 + `bin/linux-arm64/tts-kernel`）
+- `dsh-chunk-download-0.6.1-win32-x86-kernel.tar.gz` — Windows x86 内核包（无内核包 + `bin/win32-x86/tts-kernel.exe`）
 - `SHA256SUMS` — 上述附件的 SHA-256
 
 ## 许可

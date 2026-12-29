@@ -2,8 +2,9 @@
 
 版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)；本项目处于 `0.x`，接口仍可能调整。
 
-## [未发布]
+## [0.6.1] - 2026-12-30
 
+- **发布包与验证（2026-12-30）**：GitHub Release 发布三个包——无内核 `dsh-chunk-download-0.6.1.tgz`、Linux arm64 内核包 `dsh-chunk-download-0.6.1-linux-arm64-kernel.tar.gz`、Windows x86 内核包 `dsh-chunk-download-0.6.1-win32-x86-kernel.tar.gz`；npm 包名 `dsh-chunk-dl` 只发布无内核插件包。插件默认 pin 内核 `v0.6.1` 与 `cordis.patch.yml` 的 `kernelVersion` 同步；内核 `v0.6.1` 发布 9 个 `tts-kernel-*` 资产与 `SHA256SUMS`。验证：插件 `npm test` **59** 项（**58** 通过 + 1 项未装 React 跳过）、安全回归 **27/27**、Rust **7/7**、内核 **171** 个测试全绿 + e2e **16/16**。
 - **联合回归审查追加修复（子代理 ×3 + 主会话交叉核查）**：
   - 缓存：跨进程 `.lock` + 同进程按路径串行锁，杜绝两进程同时改同一缓存时“读新二进制+旧 sidecar 误判篡改删对方文件”（实测两进程竞争复现已修复）；`allowUnverifiedKernel` 无 SHA256SUMS 放行时也写入自算 SHA256 sidecar，避免每次启动重下并反复发“内核下载完成”通知；临时文件名改用 `randomUUID`，sidecar 发布失败清理全部临时文件与不完整二进制，`downloadKernelTemp` 写失败自清；启动时清扫超过 1 小时的残留临时文件；Windows 下旧缓存被运行中进程占用（EPERM）导致覆盖失败时回落复用完整可用的旧缓存；`localResolver` 返回缓存路径时不再绕过 sidecar 校验。
   - 测速/计时：`Options.HTTPMode` 不再被自动测速结果持久化（自动选择写 `AppliedHTTPMode`，插件快照 `httpMode` 展示实际使用协议），Retry/Resume/重启后不会被固化绕过重选；测速两路全失败（`decided=false`）返回跳过而非把回退 H1 当结论固化；http→https 302 大文件按跟随重定向后的最终 HTTPS URL 测速；`h2Prefs` 容量严格封顶 256（超限时淘汰最旧项）；计时改为每次运行清零 + defer 兜底更新 `probeMs`，并由内核直接计时传输阶段 `DownloadMs`（不含探测、文件准备/续传校验、排队/暂停与后处理），插件快照 `downloadMs`/`probeMs` 做有限数值防护。
@@ -19,7 +20,7 @@
   - allow-dir 按真实路径校验（解析目标目录及所有已存在父目录的符号链接），白名单内指向外部的符号链接目录会被拒绝；内核引擎层在创建任务与下载写入前再次校验。
   - SSRF 防护覆盖 FTP/FTPS/SFTP 目标与 Webhook 回调（含重定向目标），与 HTTP 共用同一策略。
   - 内核缓存完整性：`.sha256` 缺失/格式错误/不匹配都视为不可信并丢弃缓存重新下载；下载先在临时文件完成哈希与版本校验，全部通过后才原子发布到正式缓存路径。
-- **测试**：内核新增/更新 RPC、allow-dir 符号链接、FTP/SFTP/Webhook SSRF、H1/H2 测速跳过与 probeMs 回归用例，`go test -count=1 ./...` 161 个测试全绿；插件新增缓存摘要缺失/格式错误/篡改回归，`npm test` 57 项（56 通过 + 1 项未装 React 跳过）；安全回归脚本 27/27。
+- **测试**：内核新增/更新 RPC、allow-dir 符号链接、FTP/SFTP/Webhook SSRF、H1/H2 测速跳过与 probeMs 回归用例，`go test -count=1 ./...` 171 个测试全绿；插件新增缓存摘要缺失/格式错误/篡改回归，`npm test` 59 项（58 通过 + 1 项未装 React 跳过）；安全回归脚本 27/27。
 
 ## [0.6.0] - 2026-12-29
 

@@ -2,7 +2,7 @@
 
 > **入口**：本文档是构建、验证和接手的入口。先读 [0. 速查](#0-速查)，再按 [1](#1-分层总览) → [6](#6-第-4-层插件本体与打包) 逐层构建；接口在 [7](#7-接口层)，踩过的坑在 [8](#8-踩过的坑)。
 > 配套文档：[发布页](RELEASE_PAGE.md) · 内核仓库 `docs/BUILDING.md`、`docs/RELEASE_PAGE.md`、`docs/mcp.md`、`docs/aria2-rpc.md`、`docs/ndjson-protocol.md`。
-> 当前版本：`dsh-chunk-download` 0.6.0 / `tts-kernel` 0.6.0 / `dsh-dl-rs` 0.1.0。
+> 当前版本：`dsh-chunk-download` 0.6.1 / `tts-kernel` 0.6.1 / `dsh-dl-rs` 0.1.0。
 
 ## 0. 速查
 
@@ -353,7 +353,7 @@ cd tts-kernel && gofmt -l . && go vet ./... && go test -count=1 ./...
 - `security-attack.mjs` 是安全回归脚本，覆盖路径/符号链接/白名单/请求头/协议防呆等 24 项。
 - 内核测试包含各协议与 NDJSON/aria2 e2e；ED2K 真实网络用例需要 `DSH_E2E_ED2K_LINK`，未设置时跳过。
 - 基准脚本结果取决于服务端限速与网络；瞬时进度条数值不能当吞吐，使用脚本的端到端耗时口径。
-- 本次发布验证（2026-12-29）：插件 `npm test` 56/56、安全 24/24、Rust 7/7 + clippy 0、内核 151 个测试 + e2e 16/16、限速基准 7.32×；公网实测见 `RELEASE_PAGE.md`。
+- 本次发布验证（2026-12-30）：插件 `npm test` 59 项（58 通过 + 1 跳过）、安全 27/27、Rust 7/7 + clippy 0、内核 171 个测试 + e2e 16/16、限速基准 7.32×（0.6.0 同环境）；公网实测见 `RELEASE_PAGE.md`。
 
 ## 10. 接手清单
 
