@@ -46,7 +46,7 @@ dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-
 
 ## 功能
 
-- **多协议**：HTTP/HTTPS（HTTP/1.1 与 HTTP/2 小样本测速自动择优；可选 HTTP/3/QUIC，`httpMode: "h3"`，仅 HTTPS 且未配代理时启用、弱网优先、失败自动回退 h1/h2（需带 h3 支持的新内核））、FTP/FTPS/FTPES、SFTP、Metalink（`.meta4`）、HLS（VOD + 直播、AES-128 分片流式解密、码率选择）、DASH（SegmentTemplate/List/Base、`$Time$`、音视频双轨并行、按大小自动选择纯 Go/Rust 流式合并、ffmpeg 兜底）、BitTorrent（`.torrent`/magnet、选文件、做种、tracker 订阅）、ED2K（server.met + KAD）。
+- **多协议**：HTTP/HTTPS（HTTP/1.1 与 HTTP/2 小样本测速自动择优；可选 HTTP/3/QUIC，`httpMode: "h3"`，仅 HTTPS 且未配代理时启用、弱网优先、失败自动回退 h1/h2；默认每 host `min(4, connections)` 条 QUIC 连接（`h3Connections:1` 关闭多连接）；CC/流控调优（`h3CongestionControl`/`h3MaxStreamWindow`/`h3MaxConnWindow`）默认关闭（需带 h3 支持的新内核））、FTP/FTPS/FTPES、SFTP、Metalink（`.meta4`）、HLS（VOD + 直播、AES-128 分片流式解密、码率选择）、DASH（SegmentTemplate/List/Base、`$Time$`、音视频双轨并行、按大小自动选择纯 Go/Rust 流式合并、ffmpeg 兜底）、BitTorrent（`.torrent`/magnet、选文件、做种、tracker 订阅）、ED2K（server.met + KAD）。
 - **分片并发 + 断点续传**：默认 16 连接（1–64 可调）、工作窃取、断点续传、可选按段 SHA-256 校验（`verifyResume`）；FTP 多连接分段（REST 不支持时回退单连接）。
 - **多源镜像**：`mirrors[]` 按探测延迟排序 + 故障切换；`autoMirror` 按前缀生成；`githubMirror`/`githubMirrorAuto`；Metalink 首源失败回退。
 - **限速与队列**：任务级 + 全局（HTTP 系 / HLS / DASH / BT），运行中可热改；批量最多 50 条；优先级；超时/重试/失败清理。

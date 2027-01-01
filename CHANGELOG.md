@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 - **HTTP/3（QUIC）支持**：插件 `httpMode` 枚举新增 `h3`（`auto` 仍只在 H1/H2 间测速选择，不会默认走 QUIC）。`h3` 仅对 HTTPS 且未配置代理的请求启用，服务端不支持/QUIC 握手失败时自动回退 HTTP/1.1（`http2: true` 时回退 HTTP/2）；任务快照 `httpMode` 优先展示内核 `appliedHttpMode`，可看出是否真的走成 `h3`。需要带 HTTP/3 支持的新内核版本（0.6.1 内核会把未知的 `h3` 当 h1 处理）。
+- **HTTP/3 多连接与调优参数**：新增 `h3Connections`（默认自动 `min(4, connections)`；1=单连接；2..16 显式）、`h3CongestionControl`（`newreno`/`prague`，默认关闭=NewReno；quic-go 无 BBR）、`h3MaxStreamWindow`、`h3MaxConnWindow`（默认关闭=quic-go 6MiB/15MiB）。多连接用于弱网丢包隔离；CC/流控调优默认不设置，不改变现有行为。
 
 ## [0.6.1] - 2026-12-30
 

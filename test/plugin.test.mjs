@@ -143,7 +143,7 @@ test('插件注册：九个工具 + 合法 schema + 系统提示词', async () =
     }
     const downloadSchema = tools.get('chunk_download').parameters
     assert.equal(downloadSchema.required, undefined, 'url / urls 二选一，不能硬性 required')
-    for (const key of ['url', 'urls', 'sha256', 'checksum', 'dir', 'connections', 'waitMs', 'mirrors', 'autoMirror', 'httpMode', 'btFiles', 'ed2kServers']) {
+    for (const key of ['url', 'urls', 'sha256', 'checksum', 'dir', 'connections', 'waitMs', 'mirrors', 'autoMirror', 'httpMode', 'h3Connections', 'h3CongestionControl', 'h3MaxStreamWindow', 'h3MaxConnWindow', 'btFiles', 'ed2kServers']) {
       assert.ok(downloadSchema.properties[key], `缺少参数 ${key}`)
     }
     for (const key of ['resolver', 'resolverScript', 'jsRuntime', 'nodePath', 'recursive', 'trackers', 'trackerSubscriptions', 'autoSeed', 'autoExtract', 'category', 'autoClassify', 'postScript', 'webhooks', 'githubMirror', 'muxMode', 'ftpsInsecure']) {
@@ -151,6 +151,7 @@ test('插件注册：九个工具 + 合法 schema + 系统提示词', async () =
     }
     assert.equal(downloadSchema.properties.resolver.enum.includes('ytdlp'), true)
     assert.equal(downloadSchema.properties.httpMode.enum.includes('h3'), true)
+    assert.equal(downloadSchema.properties.h3CongestionControl.enum.includes('prague'), true)
     assert.equal(downloadSchema.properties.muxMode.enum.includes('purego'), true)
     assert.deepEqual(tools.get('chunk_download_control').parameters.properties.action.enum, [
       'pause', 'resume', 'retry', 'cancel', 'remove', 'export', 'pauseAll', 'resumeAll', 'clear', 'limit', 'node-status', 'install-node',
