@@ -899,6 +899,18 @@ export function apply(ctx, config = {}) {
     return Object.keys(out).length ? out : undefined
   }
 
+  /** 代理 URL 校验：http/https/socks5/socks5h 且有 host（在 buildOptions 作用域内使用其 str）。 */
+  function validateProxy(value, strFn) {
+    const v = (strFn || ((x) => (typeof x === 'string' && x.trim() ? x.trim() : undefined)))(value)
+    if (!v) return undefined
+    let parsed
+    try { parsed = new URL(v) } catch { throw new Error(`proxy 不是合法 URL：${v}`) }
+    if (!['http:', 'https:', 'socks5:', 'socks5h:'].includes(parsed.protocol) || !parsed.hostname) {
+      throw new Error(`proxy 只支持 http/https/socks5/socks5h：${v}`)
+    }
+    return v
+  }
+
   /** 安全的相对子目录名（category / extractDir）：禁止绝对路径与 .. 逃逸。 */
   function validateRelSubdir(value, label) {
     const v = String(value ?? '').trim()
@@ -948,7 +960,7 @@ export function apply(ctx, config = {}) {
       sha256: str(input.sha256),
       checksum: str(input.checksum) || str(input.sha256),
       headers: validateHeaders(input.headers),
-      proxy: str(input.proxy),
+      proxy: validateProxy(input.proxy, str),
       userAgent: str(input.userAgent),
       priority: input.priority === undefined ? undefined : int(input.priority, 0, -1000000),
       verifyResume: bool(input.verifyResume),
@@ -965,6 +977,8 @@ export function apply(ctx, config = {}) {
       ed2kServers: strList(input.ed2kServers),
       maxBandwidth: input.maxBandwidth ? int(input.maxBandwidth, 0) : undefined,
       httpMode: str(input.httpMode),
+      cookies: str(input.cookies),
+      saveCookies: str(input.saveCookies),
       http2: bool(input.http2),
       h3Connections: input.h3Connections === undefined ? undefined : int(input.h3Connections, 0, 0),
       h3CongestionControl: enumOf(input.h3CongestionControl, ['newreno', 'prague']),
@@ -1558,7 +1572,7 @@ export function apply(ctx, config = {}) {
     checksum: { type: 'string', description: '更通用的校验：裸 hex / algo:hex / SRI（md5/sha1/sha256/sha512）' },
     mirrors: { type: 'array', items: { type: 'string' }, description: '多源镜像 URL 列表（探测后按延迟排序，故障自动切换）' },
     autoMirror: { type: 'boolean', description: '按内核配置的镜像前缀自动生成镜像' },
-    proxy: { type: 'string', description: '代理 URL（http://...）' },
+    proxy: { type: 'string', description: '代理 URL（http/https/socks5/socks5h）' },
     autoProxy: { type: 'boolean', description: '境外走代理、境内直连（配合 proxy）' },
     userAgent: { type: 'string', description: '自定义 User-Agent' },
     priority: { type: 'integer', description: '优先级（大优先）' },
@@ -1574,6 +1588,8 @@ export function apply(ctx, config = {}) {
     ed2kServers: { type: 'array', items: { type: 'string' }, description: 'ED2K 服务器列表（默认用 server.met + KAD）' },
     maxBandwidth: { type: 'integer', description: 'HLS/DASH 画质上限（bps，0=最高）' },
     httpMode: { type: 'string', enum: ['auto', 'h1', 'h2', 'h3'], description: 'HTTP 协议：auto（默认自动测速选 H1/H2）/ h1 / h2 / h3（优先 HTTP/3/QUIC，仅 HTTPS、未配代理时启用，失败自动回退 h1/h2；弱网场景用）' },
+    cookies: { type: 'string', description: 'Netscape/curl 格式 Cookie 文件路径（任务开始时读入私有 cookie jar；跨 host 重定向遵循 cookie 域规则）' },
+    saveCookies: { type: 'string', description: '任务结束时把本次见到的 Cookie 写回该文件（0600，Netscape 格式；空=不保存）' },
     h3Connections: { type: 'integer', description: 'HTTP/3 每 host 并行 QUIC 连接数：0/省略=自动 min(4, connections)；1=单连接（关闭多连接）；2..16=显式。多连接可隔离丢包/聚合 cwnd，代价是握手与服务端连接数' },
     h3CongestionControl: { type: 'string', enum: ['newreno', 'prague'], description: 'HTTP/3 拥塞控制（默认关闭=NewReno；prague 实验性、需 ECN；quic-go 无 BBR）。注意下载方向主要受服务端拥塞控制影响' },
     h3MaxStreamWindow: { type: 'integer', description: 'HTTP/3 最大 stream 接收窗口（字节；省略/0=quic-go 默认 6MiB）。高 BDP 链路可调大；默认关闭这项调优' },
