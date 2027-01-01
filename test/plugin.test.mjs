@@ -150,6 +150,7 @@ test('插件注册：九个工具 + 合法 schema + 系统提示词', async () =
       assert.ok(downloadSchema.properties[key], `缺少 0.6.0 新参数 ${key}`)
     }
     assert.equal(downloadSchema.properties.resolver.enum.includes('ytdlp'), true)
+    assert.equal(downloadSchema.properties.httpMode.enum.includes('h3'), true)
     assert.equal(downloadSchema.properties.muxMode.enum.includes('purego'), true)
     assert.deepEqual(tools.get('chunk_download_control').parameters.properties.action.enum, [
       'pause', 'resume', 'retry', 'cancel', 'remove', 'export', 'pauseAll', 'resumeAll', 'clear', 'limit', 'node-status', 'install-node',

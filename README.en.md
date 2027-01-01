@@ -46,7 +46,7 @@ After installation, enable the plugin in the plugin panel; to update, uninstall 
 
 ## Features
 
-- **Protocols**: HTTP/HTTPS (auto HTTP/1.1 vs HTTP/2 by small-sample speed test), FTP/FTPS/FTPES, SFTP, Metalink (`.meta4`), HLS (VOD + live, AES-128 streamed decrypt, quality cap), DASH (SegmentTemplate/List/Base, `$Time$`, parallel A/V tracks, size-based pure-Go/Rust streaming mux with ffmpeg fallback), BitTorrent (`.torrent`/magnet, file selection, seeding, tracker subscriptions), ED2K (server.met + KAD).
+- **Protocols**: HTTP/HTTPS (auto HTTP/1.1 vs HTTP/2 by small-sample speed test; optional HTTP/3/QUIC via `httpMode: "h3"` (HTTPS only, no proxy, preferred on weak networks with automatic h1/h2 fallback; requires a kernel with h3 support)), FTP/FTPS/FTPES, SFTP, Metalink (`.meta4`), HLS (VOD + live, AES-128 streamed decrypt, quality cap), DASH (SegmentTemplate/List/Base, `$Time$`, parallel A/V tracks, size-based pure-Go/Rust streaming mux with ffmpeg fallback), BitTorrent (`.torrent`/magnet, file selection, seeding, tracker subscriptions), ED2K (server.met + KAD).
 - **Ranges + resume**: 16 connections by default (1–64), work stealing, resume across restarts, optional per-segment SHA-256 check (`verifyResume`); FTP multi-connection ranges (single-connection fallback when REST is unavailable).
 - **Mirrors**: `mirrors[]` sorted by probed latency with failover; `autoMirror` from prefixes; `githubMirror`/`githubMirrorAuto`; Metalink fallback.
 - **Rate limits & queue**: per task and global (HTTP family / HLS / DASH / BT), adjustable at runtime; batches up to 50 URLs; priority; timeout/retry/cleanup.

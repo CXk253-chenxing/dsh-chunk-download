@@ -670,7 +670,7 @@ export function apply(ctx, config = {}) {
       downloadMs: Number.isFinite(Number(t.downloadMs)) && Number(t.downloadMs) > 0 ? Number(t.downloadMs) : null,
       speedLimit: t.options?.speedLimit ?? 0,
       checksum: t.options?.checksum || t.options?.sha256 || '',
-      // 展示本次实际使用的协议（auto 测速结果写在 appliedHttpMode，不污染 options.httpMode）
+      // 展示本次实际使用的协议（auto 测速结果、h3 回退结果都写在 appliedHttpMode，不污染 options.httpMode）
       httpMode: t.appliedHttpMode || t.options?.httpMode || '',
       // 0.6.0 新增：后处理结果 / 自动做种状态
       postStatus: t.postStatus || null,
@@ -1569,7 +1569,7 @@ export function apply(ctx, config = {}) {
     btSeedRatio: { type: 'number', description: '做种分享率' },
     ed2kServers: { type: 'array', items: { type: 'string' }, description: 'ED2K 服务器列表（默认用 server.met + KAD）' },
     maxBandwidth: { type: 'integer', description: 'HLS/DASH 画质上限（bps，0=最高）' },
-    httpMode: { type: 'string', enum: ['auto', 'h1', 'h2'], description: 'HTTP 协议：auto（默认自动测速选 H1/H2）/ h1 / h2' },
+    httpMode: { type: 'string', enum: ['auto', 'h1', 'h2', 'h3'], description: 'HTTP 协议：auto（默认自动测速选 H1/H2）/ h1 / h2 / h3（优先 HTTP/3/QUIC，仅 HTTPS、未配代理时启用，失败自动回退 h1/h2；弱网场景用）' },
     sshHostKey: { type: 'string', description: 'SFTP 主机公钥（authorized_keys 行或 SHA256 指纹；不填则用 known_hosts 校验）' },
     sshKnownHosts: { type: 'string', description: 'SFTP known_hosts 路径（默认 ~/.ssh/known_hosts）' },
     sshInsecureIgnoreHostKey: { type: 'boolean', description: '不推荐：显式关闭 SFTP 主机密钥校验（仅测试/受控环境）' },
@@ -1614,7 +1614,7 @@ export function apply(ctx, config = {}) {
     name: 'chunk_download',
     description: [
       '用 Go 下载内核把文件下到本地（多连接分片、断点续传、多源镜像、限速、校验、超时重试）。',
-      '支持：http(s)（含 HTTP/2 自动择优）、FTP/FTPS、SFTP、Metalink(.meta4)、HLS（含直播）、DASH（含 A/V 合并）、BitTorrent(.torrent/magnet)、ED2K。',
+      '支持：http(s)（含 HTTP/2 自动择优，可选 HTTP/3/QUIC）、FTP/FTPS、SFTP、Metalink(.meta4)、HLS（含直播）、DASH（含 A/V 合并）、BitTorrent(.torrent/magnet)、ED2K。',
       '下载大文件（安装包 / 模型 / 视频 / 网盘直链，>5MB）时优先用本工具，比 curl 单连接快数倍；不要用 bash 里的 curl 硬下大文件。',
       '支持一次下多个（urls，最多 50）与校验；立即返回任务信息，需要等它下完就传 waitMs。',
       '同名文件已存在时自动改名（name (1).ext），不会覆盖。',

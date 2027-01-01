@@ -2,6 +2,10 @@
 
 版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)；本项目处于 `0.x`，接口仍可能调整。
 
+## [Unreleased]
+
+- **HTTP/3（QUIC）支持**：插件 `httpMode` 枚举新增 `h3`（`auto` 仍只在 H1/H2 间测速选择，不会默认走 QUIC）。`h3` 仅对 HTTPS 且未配置代理的请求启用，服务端不支持/QUIC 握手失败时自动回退 HTTP/1.1（`http2: true` 时回退 HTTP/2）；任务快照 `httpMode` 优先展示内核 `appliedHttpMode`，可看出是否真的走成 `h3`。需要带 HTTP/3 支持的新内核版本（0.6.1 内核会把未知的 `h3` 当 h1 处理）。
+
 ## [0.6.1] - 2026-12-30
 
 - **发布包与验证（2026-12-30）**：GitHub Release 发布三个包——无内核 `dsh-chunk-download-0.6.1.tgz`、Linux arm64 内核包 `dsh-chunk-download-0.6.1-linux-arm64-kernel.tar.gz`、Windows x86 内核包 `dsh-chunk-download-0.6.1-win32-x86-kernel.tar.gz`；npm 包名 `dsh-chunk-dl` 只发布无内核插件包。插件默认 pin 内核 `v0.6.1` 与 `cordis.patch.yml` 的 `kernelVersion` 同步；内核 `v0.6.1` 发布 9 个 `tts-kernel-*` 资产与 `SHA256SUMS`。验证：插件 `npm test` **59** 项（**58** 通过 + 1 项未装 React 跳过）、安全回归 **27/27**、Rust **7/7**、内核 **171** 个测试全绿 + e2e **16/16**。
