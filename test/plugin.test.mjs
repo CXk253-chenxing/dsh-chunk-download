@@ -154,8 +154,9 @@ test('插件注册：九个工具 + 合法 schema + 系统提示词', async () =
     assert.equal(downloadSchema.properties.h3CongestionControl.enum.includes('prague'), true)
     assert.equal(downloadSchema.properties.muxMode.enum.includes('purego'), true)
     assert.deepEqual(tools.get('chunk_download_control').parameters.properties.action.enum, [
-      'pause', 'resume', 'retry', 'cancel', 'remove', 'export', 'pauseAll', 'resumeAll', 'clear', 'limit', 'node-status', 'install-node',
+      'pause', 'resume', 'retry', 'cancel', 'remove', 'export', 'pauseAll', 'resumeAll', 'clear', 'limit', 'node-status', 'install-node', 'helper-status', 'install-helper',
     ])
+    assert.deepEqual(tools.get('chunk_download_control').parameters.properties.name.enum, ['yt-dlp'])
 
     assert.equal(promptSections.length, 1, '应注入一段"优先用本插件下载"的系统提示')
     assert.match(promptSections[0].text, /chunk_download/)

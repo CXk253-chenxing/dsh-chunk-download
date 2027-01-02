@@ -295,6 +295,7 @@ export function apply(ctx, config = {}) {
     globalRate: options.speedLimit,
     listError: '',
     nodePath: '',
+    helpers: {}, // name -> { path, version, at }
     nodePrompted: false,
   }
   const terminalTimers = new Map()
@@ -397,6 +398,195 @@ export function apply(ctx, config = {}) {
     }
     return ''
   }
+  const helperStateFile = path.join(options.stateDir, 'helpers.json')
+  try {
+    if (fs.existsSync(helperStateFile)) {
+      const saved = JSON.parse(fs.readFileSync(helperStateFile, 'utf8'))
+      if (saved && typeof saved === 'object') {
+        for (const [name, rec] of Object.entries(saved)) {
+          if (rec && typeof rec.path === 'string' && rec.path.trim()) state.helpers[name] = { path: rec.path.trim(), version: rec.version || '', at: rec.at || '' }
+        }
+      }
+    }
+  } catch (error) {
+    log('warn', `读取 helpers.json 失败：${error?.message ?? error}`)
+  }
+
+  /** 支持自动安装的 helper 清单：yt-dlp 提供单文件发行包（linux/macos/windows）。
+   * gallery-dl 只发布 PyPI 包（GitHub Release 无二进制资产），不自动安装，只做状态检测。 */
+  const HELPER_SPECS = {
+    'yt-dlp': {
+      linux: { url: (v) => `https://github.com/yt-dlp/yt-dlp/releases/download/${v}/yt-dlp_linux`, suffix: 'yt-dlp_linux' },
+      darwin: { url: (v) => `https://github.com/yt-dlp/yt-dlp/releases/download/${v}/yt-dlp_macos`, suffix: 'yt-dlp_macos' },
+      win32: { url: (v) => `https://github.com/yt-dlp/yt-dlp/releases/download/${v}/yt-dlp.exe`, suffix: 'yt-dlp.exe' },
+    },
+  }
+
+  function helperBinaryDir(name) {
+    return path.join(options.stateDir, 'helpers', name)
+  }
+
+  /** 找 helper 可执行文件：显式 resolverPath（仅 yt-dlp）→ 已安装 → PATH。 */
+  function resolveHelperBinary(name) {
+    const exe = name === 'yt-dlp' && process.platform === 'win32' ? 'yt-dlp.exe' : name
+    const spec = HELPER_SPECS[name]
+    const suffix = spec?.[process.platform]?.suffix || name
+    const candidates = []
+    if (name === 'yt-dlp') candidates.push(String(options.resolverPath || '').trim())
+    const installed = state.helpers[name]?.path
+    if (installed) candidates.push(installed)
+    const dir = helperBinaryDir(name)
+    candidates.push(path.join(dir, suffix))
+    candidates.push(path.join(dir, name))
+    for (const c of candidates) {
+      if (!c) continue
+      try {
+        fs.accessSync(c, fs.constants.X_OK)
+        return c
+      } catch (error) {
+        if (error?.code !== 'ENOENT') log('warn', `helper 候选不可用（${c}）：${error?.message ?? error}`)
+      }
+    }
+    for (const d of String(process.env.PATH || '').split(path.delimiter)) {
+      if (!d) continue
+      const p = path.join(d, exe)
+      try {
+        fs.accessSync(p, fs.constants.X_OK)
+        return p
+      } catch { /* 该 PATH 目录没有，继续找 */ }
+    }
+    return ''
+  }
+
+  /** 取 helper 版本号（异步，拿不到返回 ''）。 */
+  function helperVersionOf(bin, name) {
+    return new Promise((resolve) => {
+      if (!bin) { resolve(''); return }
+      const args = name === 'ffmpeg' ? ['-version'] : ['--version']
+      let out = ''
+      let done = false
+      let child = null
+      let timer = null
+      const finish = (v) => {
+        if (done) return
+        done = true
+        if (timer) clearTimeout(timer)
+        resolve(v)
+      }
+      timer = setTimeout(() => {
+        try { child?.kill('SIGKILL') } catch (error) { if (error?.code !== 'ESRCH') log('warn', `结束 ${name} 探测失败：${error?.message ?? error}`) }
+        finish('')
+      }, 5000)
+      timer.unref?.()
+      try {
+        child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+        child.stdout.on('data', (d) => { out += String(d) })
+        child.on('error', () => finish(''))
+        child.on('close', () => {
+          const m = String(out).match(/(\d+\.\d+(\.\d+)?[a-z0-9._-]*)/i)
+          finish(m ? m[1] : String(out).split(/\r?\n/)[0].trim().slice(0, 40))
+        })
+      } catch { finish('') }
+    })
+  }
+
+  /** 下载并安装 helper（yt-dlp / gallery-dl）：内核下载 + SHA-256 校验 + 可执行位。 */
+  async function installHelper(name, versionOpt) {
+    const spec = HELPER_SPECS[name]
+    if (!spec) throw new Error(`不支持自动安装的 helper：${name}（可用：${Object.keys(HELPER_SPECS).join(', ')}；gallery-dl 仅提供 PyPI 包，请用 pip 安装）`)
+    const existing = resolveHelperBinary(name)
+    if (existing && !versionOpt) {
+      const ver = await helperVersionOf(existing, name)
+      return { ok: true, helper: name, path: existing, version: ver || null, text: `${name} 已可用：${existing}${ver ? '（' + ver + '）' : ''}` }
+    }
+    const version = String(versionOpt || options.helperVersions?.[name] || (name === 'yt-dlp' ? '2026.12.12' : 'v1.32.23')).trim()
+    const platSpec = spec[process.platform]
+    if (!platSpec) throw new Error(`${name} 暂不支持 ${process.platform} 自动安装（请手动安装或用 resolverPath 指定路径）`)
+    const assetURL = platSpec.url(version)
+    const dir = helperBinaryDir(name)
+    await fsp.mkdir(dir, { recursive: true })
+    const k = await getKernel()
+    // GitHub 直连在部分网络会超时/被阻断：资产下载交给内核的 GitHub 镜像候选（githubMirrorAuto），
+    // 校验和文件也按同样顺序尝试直连 + 公开镜像前缀。
+    const addOptions = { dir, name: platSpec.suffix, resolver: 'none', connections: 4, autoExtract: false, githubMirrorAuto: true }
+    // SHA-256 校验：yt-dlp 发布 SHA2-256SUMS（SHASUMS256.txt 兼容旧版命名），gallery-dl 发布 SHASUMS256.txt；
+    // 多个候选文件名 × 直连/镜像前缀逐个尝试，拿不到默认 fail-closed
+    let checksum = ''
+    const repo = name === 'yt-dlp' ? 'yt-dlp/yt-dlp' : 'mikf/gallery-dl'
+    const sumNames = name === 'yt-dlp' ? ['SHA2-256SUMS', 'SHASUMS256.txt'] : ['SHASUMS256.txt', 'SHA2-256SUMS']
+    const mirrorPrefixes = ['https://gh-proxy.com/', 'https://ghfast.top/']
+    for (const sumName of sumNames) {
+      const direct = `https://github.com/${repo}/releases/download/${version}/${sumName}`
+      const candidates = [direct, ...mirrorPrefixes.map((p) => p + direct)]
+      for (const sumURL of candidates) {
+        try {
+          const sumRes = await fetch(sumURL, { signal: AbortSignal.timeout(20000) })
+          if (!sumRes.ok) continue
+          const text = await sumRes.text()
+          const line = String(text).split(/\r?\n/).map((l) => l.trim()).find((l) => l.endsWith(` ${platSpec.suffix}`) || l.endsWith(`*${platSpec.suffix}`))
+          if (line) {
+            const hex = line.split(/\s+/)[0].toLowerCase()
+            if (/^[a-f0-9]{64}$/.test(hex)) { checksum = `sha256:${hex}`; break }
+          }
+        } catch (error) {
+          log('warn', `获取 ${name} ${sumName} 失败（${sumURL}）：${error?.message ?? error}`)
+        }
+      }
+      if (checksum) break
+    }
+    if (!checksum && options.allowUnverifiedHelpers !== true) {
+      throw new Error(`未找到 ${name} ${version} 发行包 ${platSpec.suffix} 的 SHA-256 校验值，拒绝安装未校验的二进制（可设置 allowUnverifiedHelpers=true 显式放行）`)
+    }
+    if (checksum) addOptions.checksum = checksum
+    const res = await k.request({ op: 'add', urls: [assetURL], options: addOptions }, 120000)
+    if (res.ev !== 'added') throw new Error(res.message || '创建下载任务失败')
+    const id = Array.isArray(res.ids) && res.ids.length ? res.ids[0] : res.id
+    state.hidden.add(id)
+    await refresh()
+    const result = await waitTask(id, 300000)
+    if (result.timedOut) {
+      await k.request({ op: 'remove', id }, 15000).catch(() => null)
+      throw new Error(`下载 ${name} 超时（300s）`)
+    }
+    if (result.task.status !== 'completed') {
+      await k.request({ op: 'remove', id }, 15000).catch(() => null)
+      throw new Error(result.task.error || `任务状态 ${result.task.status}`)
+    }
+    await k.request({ op: 'remove', id }, 15000).catch(() => null)
+    const bin = path.join(dir, platSpec.suffix)
+    try {
+      await fsp.access(bin)
+    } catch {
+      throw new Error(`下载完成但未找到 ${bin}`)
+    }
+    await fsp.chmod(bin, 0o755).catch((error) => log('warn', `设置 ${name} 可执行权限失败：${error?.message ?? error}`))
+    const ver = await helperVersionOf(bin, name)
+    state.helpers[name] = { path: bin, version: ver, at: new Date().toISOString() }
+    await fsp.writeFile(helperStateFile, JSON.stringify(state.helpers, null, 2), 'utf8').catch((error) => log('warn', `写入 helpers.json 失败：${error?.message ?? error}`))
+    return { ok: true, helper: name, path: bin, version: ver || version, text: `${name} 已安装：${bin}${ver ? '（' + ver + '）' : ''}` }
+  }
+
+  /** helper-status / install-helper 控制动作。 */
+  async function helperStatusAction() {
+    const lines = []
+    for (const name of ['yt-dlp', 'gallery-dl']) {
+      const bin = resolveHelperBinary(name)
+      const ver = bin ? await helperVersionOf(bin, name) : ''
+      lines.push(`${name}: ${bin || '未找到'}${ver ? '（' + ver + '）' : ''}${name === 'gallery-dl' && !bin ? '（仅 PyPI 包，请用 pip install gallery-dl）' : ''}`)
+    }
+    const ffmpeg = await new Promise((resolve) => {
+      try {
+        const child = spawn('ffmpeg', ['-version'], { stdio: ['ignore', 'pipe', 'pipe'] })
+        let out = ''
+        child.stdout.on('data', (d) => { out += String(d) })
+        child.on('error', () => resolve('未找到'))
+        child.on('close', () => resolve(out.split(/\r?\n/)[0]?.trim() || '已找到'))
+      } catch { resolve('未找到') }
+    })
+    lines.push(`ffmpeg: ${ffmpeg}`)
+    return { ok: true, text: lines.join('\n') }
+  }
+
   /** 取 node 版本号（异步，拿不到返回 ''）。 */
   function nodeVersionOf(bin) {
     return new Promise((resolve) => {
@@ -1251,7 +1441,7 @@ export function apply(ctx, config = {}) {
   }
 
   /** 统一控制入口：工具和 HTTP 路由共用。 */
-  async function runControl({ id, action, deleteFile = true, rate } = {}) {
+  async function runControl({ id, action, deleteFile = true, rate, name, version } = {}) {
     const needId = ['pause', 'resume', 'retry', 'cancel', 'remove', 'export'].includes(action)
     if (needId && !id) throw new Error(`${action} 需要 id`)
     const k = await getKernel()
@@ -1361,6 +1551,16 @@ export function apply(ctx, config = {}) {
           version: version || null,
           text: bin ? `Node.js 可用：${bin}${version ? '（' + version + '）' : ''}` : '未检测到 Node.js（JS 解析默认使用内核内置 goja 沙箱；需要 Node API 时可调用 install-node 下载）',
         }
+      }
+      case 'helper-status': {
+        const payload = await helperStatusAction()
+        return { ...payload, text: payload.text || '完成' }
+      }
+      case 'install-helper': {
+        const hname = String(name ?? '').trim()
+        if (!hname) throw new Error('install-helper 需要 name（yt-dlp）')
+        const payload = await installHelper(hname, version ? String(version).trim() : undefined)
+        return { ...payload, text: payload.text || (payload.ok ? '完成' : '失败') }
       }
       case 'install-node': {
         return await installNodeRuntime()
@@ -1510,6 +1710,8 @@ export function apply(ctx, config = {}) {
               action: String(body.action ?? ''),
               deleteFile: body.deleteFile !== false,
               rate: body.rate,
+              name: body.name ? String(body.name).trim() : undefined,
+              version: body.version ? String(body.version).trim() : undefined,
             })
             sendJson(res, 200, { ok: true, ...payload })
           } catch (error) {
@@ -1752,6 +1954,7 @@ export function apply(ctx, config = {}) {
       'pause 暂停 / resume 恢复 / cancel 取消（默认删 .part）/ retry 重试失败或取消的任务 / remove 删除任务记录（默认连文件一起删）/ export 送进手机；',
       'pauseAll 全部暂停 / resumeAll 全部恢复 / clear 清理已结束记录（不删文件）/ limit 设置全局限速（rate 字节/秒，0 不限）；',
       'node-status 查看 Node.js 环境是否可用 / install-node 下载安装 Node.js 运行时（JS resolver 需要 Node API 时用，约 30MB）。',
+      'helper-status 查看 yt-dlp / gallery-dl / ffmpeg 是否可用 / install-helper 下载安装 yt-dlp（GitHub Release，SHA-256 校验，装到 <stateDir>/helpers/；gallery-dl 仅 PyPI 包不自动安装）。',
     ].join(' '),
     parameters: {
       type: 'object',
@@ -1759,11 +1962,13 @@ export function apply(ctx, config = {}) {
         id: { type: 'string', description: '任务 id（pauseAll/resumeAll/clear/limit 时可省略）' },
         action: {
           type: 'string',
-          enum: ['pause', 'resume', 'retry', 'cancel', 'remove', 'export', 'pauseAll', 'resumeAll', 'clear', 'limit', 'node-status', 'install-node'],
+          enum: ['pause', 'resume', 'retry', 'cancel', 'remove', 'export', 'pauseAll', 'resumeAll', 'clear', 'limit', 'node-status', 'install-node', 'helper-status', 'install-helper'],
           description: '要执行的动作',
         },
         deleteFile: { type: 'boolean', description: 'cancel 时删 .part；remove 时连文件一起删（默认 true）' },
         rate: { type: 'integer', description: 'limit 时：全局限速 字节/秒（0 不限）' },
+        name: { type: 'string', enum: ['yt-dlp'], description: 'install-helper 时：要安装的 helper（gallery-dl 仅 PyPI 包，不自动安装）' },
+        version: { type: 'string', description: 'install-helper 时：目标版本（tag，如 2026.12.28 / v1.30.5）；省略=已装则复用、未装用默认版本' },
       },
       required: ['action'],
       additionalProperties: false,
@@ -1776,12 +1981,14 @@ export function apply(ctx, config = {}) {
         action,
         deleteFile: args.deleteFile !== false,
         rate: args.rate,
+        name: args.name ? String(args.name).trim() : undefined,
+        version: args.version ? String(args.version).trim() : undefined,
       })
       if (Array.isArray(payload.tasks)) {
         return { ...payload, text: formatTaskList(payload.tasks, { summary: payload.summary }) }
       }
       if (action === 'remove') return { ...payload, text: `已删除任务记录 ${args.id}${args.deleteFile !== false ? '（含文件）' : ''}` }
-      if (action === 'node-status' || action === 'install-node') return { ...payload, text: payload.text || (payload.ok ? '完成' : '失败') }
+      if (action === 'node-status' || action === 'install-node' || action === 'helper-status' || action === 'install-helper') return { ...payload, text: payload.text || (payload.ok ? '完成' : '失败') }
       if (action === 'limit') return { ...payload, text: payload.rate > 0 ? `全局限速已设为 ${formatSpeed(payload.rate)}` : '已取消全局限速' }
       if (payload.task) return { ...payload, text: formatTaskBlock(payload.task) }
       return { ...payload, text: `已完成操作：${action}` }
