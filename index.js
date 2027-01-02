@@ -147,6 +147,13 @@ function resolveOptions(config = {}) {
     allowUnverifiedKernel: config.allowUnverifiedKernel === true,
     // 生态扩展清单（内核 --extension）：JSON 文件路径列表
     extensions: list('extensions'),
+    // 分时计划（本地时间窗）：数组或 JSON 字符串，启动内核时作为 --schedule-windows 传入
+    scheduleWindows: (() => {
+      const v = config.scheduleWindows
+      if (v == null || v === '') return ''
+      if (typeof v === 'string') return v.trim()
+      try { return JSON.stringify(v) } catch { return '' }
+    })(),
   }
 }
 
@@ -284,6 +291,7 @@ export function apply(ctx, config = {}) {
   for (const ext of options.extensions) serveArgs.push('--extension', ext)
   if (options.allowPrivateNetwork) serveArgs.push('--allow-private')
   if (options.blockPrivateNetwork) serveArgs.push('--block-private')
+  if (options.scheduleWindows) serveArgs.push('--schedule-windows', options.scheduleWindows)
 
   /** 运行期状态（内核事件/列表的缓存 + 插件级隐藏/导出记录）。 */
   const state = {
@@ -1165,6 +1173,7 @@ export function apply(ctx, config = {}) {
       netrc: bool(input.netrc),
       netrcFile: str(input.netrcFile),
       digestAuth: bool(input.digestAuth),
+      ntlmAuth: bool(input.ntlmAuth),
       startAt: input.startAt === undefined ? undefined : int(input.startAt, 0, 0),
       timeoutMs: input.timeoutMs ? int(input.timeoutMs, 0) : undefined,
       cleanupOnFailure: bool(input.cleanupOnFailure),
@@ -1794,6 +1803,7 @@ export function apply(ctx, config = {}) {
     netrc: { type: 'boolean', description: '使用 ~/.netrc（或 $NETRC）里的 host 凭据做 Basic Auth（请求未自带 Authorization 时）' },
     netrcFile: { type: 'string', description: '自定义 netrc 文件路径' },
     digestAuth: { type: 'boolean', description: '收到 401 + WWW-Authenticate: Digest 时自动计算 Digest Authorization 重试（凭据来自 URL userinfo 或 netrc；不支持 NTLM）' },
+    ntlmAuth: { type: 'boolean', description: '服务器要求 NTLM/Negotiate 时自动完成 NTLMv2 握手（凭据来自 URL userinfo 或 netrc；仅 NTLMv2）' },
     startAt: { type: 'integer', description: '定时开始时间（Unix 毫秒；省略=立即；到点前任务保持 queued）' },
     autoMirror: { type: 'boolean', description: '按内核配置的镜像前缀自动生成镜像' },
     proxy: { type: 'string', description: '代理 URL（http/https/socks5/socks5h）' },

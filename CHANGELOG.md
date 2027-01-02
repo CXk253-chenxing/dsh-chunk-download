@@ -9,7 +9,8 @@
 - **SOCKS5 代理 / Cookie / 压缩**：`proxy` 支持 `socks5://` / `socks5h://`（含用户名密码认证；`socks5h` 由代理解析 DNS）；新增 `cookies`（Netscape/curl 格式文件，任务私有 cookie jar）与 `saveCookies`（任务结束原子写回，0600）；非 Range 清单/小文件请求自动协商解压 `gzip`/`br`/`zstd`（单流下载无视协商的压缩响应也会解压）。
 - **DASH 音轨语言**：新增 `audioLang`（空=最高码率；如 zh/en；不存在语言回退最高码率）。
 - **定时开始**：新增 `startAt`（Unix 毫秒）：到点前任务保持 queued，到点自动开始。
-- **TLS/认证**：新增 `tlsCAFile`（自定义 CA PEM）、`tlsClientCert`/`tlsClientKey`（mTLS）、`tlsInsecureSkipVerify`（显式跳过校验）、`netrc`/`netrcFile`（Basic Auth，显式 Authorization 优先）、`digestAuth`（401 Digest challenge 自动应答重试，MD5/MD5-sess/SHA-256/SHA-256-sess；NTLM 暂未支持）。
+- **分时计划**：插件配置 `scheduleWindows`（本地时间窗 `[{start,end,days,rate,pause}]`）→ 内核 `serve --schedule-windows`：窗口内限速或暂停（排队任务不启动），窗口外恢复基础全局限速；跨午夜按开始日判断。
+- **TLS/认证**：新增 `tlsCAFile`（自定义 CA PEM）、`tlsClientCert`/`tlsClientKey`（mTLS）、`tlsInsecureSkipVerify`（显式跳过校验）、`netrc`/`netrcFile`（Basic Auth，显式 Authorization 优先）、`digestAuth`（401 Digest challenge 自动应答重试，MD5/MD5-sess/SHA-256/SHA-256-sess）、`ntlmAuth`（NTLMv2 握手，凭据来自 URL userinfo 或 netrc；仅 NTLMv2）。
 - **HLS/DASH 字幕**：新增 `subtitles` 参数（`all` 或逗号分隔语言码如 `zh,en`），下载字幕轨保存为 `<name>.<lang>.vtt`（合并 WebVTT 分片；失败记 `postStatus` 不中断主下载）。
 - **多源镜像条带化**：新增 `stripeMirrors`（默认 false）：Range 分片轮流分给多个镜像源并行下载，失败/慢源降权；条带化时主源与镜像 ETag 不一致的镜像会被剔除。
 - **helper 管理**：`chunk_download_control` 新增 `helper-status` / `install-helper`：查看 yt-dlp / gallery-dl / ffmpeg；`install-helper name=yt-dlp [version]` 从 GitHub Release 下载并校验 `SHA2-256SUMS`（fail-closed；直连不通走公开镜像前缀），装到 `<stateDir>/helpers/yt-dlp/`；gallery-dl 仅 PyPI 包，只检测不自动安装。
