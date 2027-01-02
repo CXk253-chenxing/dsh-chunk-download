@@ -27,7 +27,7 @@
 ```bash
 dsh plugin --profile <profile> add dsh-chunk-dl
 # 或固定版本
-dsh plugin --profile <profile> add dsh-chunk-dl@0.6.1
+dsh plugin --profile <profile> add dsh-chunk-dl@0.6.2
 ```
 
 **从 GitHub 安装** — 直接装仓库源码（需要本机有 git / pnpm），或装 GitHub Release 上的离线包（三选一：无内核 / Linux arm64 内核 / Windows x86 内核）：
@@ -36,9 +36,9 @@ dsh plugin --profile <profile> add dsh-chunk-dl@0.6.1
 # 仓库源码
 dsh plugin --profile <profile> add github:CXk253-chenxing/dsh-chunk-download
 # GitHub Release 离线包（按需三选一）
-dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1.tgz
-dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1-linux-arm64-kernel.tar.gz
-dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1-win32-x86-kernel.tar.gz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.2/dsh-chunk-download-0.6.2.tgz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.2/dsh-chunk-download-0.6.2-linux-arm64-kernel.tar.gz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.2/dsh-chunk-download-0.6.2-win32-x86-kernel.tar.gz
 ```
 
 安装完成后在插件面板启用即可；更新时先卸载再重新安装（或安装新版本）。

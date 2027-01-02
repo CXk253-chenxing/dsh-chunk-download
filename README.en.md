@@ -27,7 +27,7 @@
 ```bash
 dsh plugin --profile <profile> add dsh-chunk-dl
 # or pin a version
-dsh plugin --profile <profile> add dsh-chunk-dl@0.6.1
+dsh plugin --profile <profile> add dsh-chunk-dl@0.6.2
 ```
 
 **From GitHub** — install the repository directly (requires git / pnpm), or install one of the GitHub Release packages (no-kernel / Linux arm64 kernel / Windows x86 kernel):
@@ -36,9 +36,9 @@ dsh plugin --profile <profile> add dsh-chunk-dl@0.6.1
 # repository source
 dsh plugin --profile <profile> add github:CXk253-chenxing/dsh-chunk-download
 # GitHub Release packages (pick one)
-dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1.tgz
-dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1-linux-arm64-kernel.tar.gz
-dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.1/dsh-chunk-download-0.6.1-win32-x86-kernel.tar.gz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.2/dsh-chunk-download-0.6.2.tgz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.2/dsh-chunk-download-0.6.2-linux-arm64-kernel.tar.gz
+dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-download/releases/download/v0.6.2/dsh-chunk-download-0.6.2-win32-x86-kernel.tar.gz
 ```
 
 After installation, enable the plugin in the plugin panel; to update, uninstall and reinstall (or install the newer version).

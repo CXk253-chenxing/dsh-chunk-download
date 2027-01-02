@@ -2,7 +2,7 @@
 
 > **入口**：本文档是构建、验证和接手的入口。先读 [0. 速查](#0-速查)，再按 [1](#1-分层总览) → [6](#6-第-4-层插件本体与打包) 逐层构建；接口在 [7](#7-接口层)，踩过的坑在 [8](#8-踩过的坑)。
 > 配套文档：[发布页](RELEASE_PAGE.md) · 内核仓库 `docs/BUILDING.md`、`docs/RELEASE_PAGE.md`、`docs/mcp.md`、`docs/aria2-rpc.md`、`docs/ndjson-protocol.md`。
-> 当前版本：`dsh-chunk-download` 0.6.1 / `tts-kernel` 0.6.1 / `dsh-dl-rs` 0.1.0。
+> 当前版本：`dsh-chunk-download` 0.6.2 / `tts-kernel` 0.6.2 / `dsh-dl-rs` 0.1.0。
 
 ## 0. 速查
 
