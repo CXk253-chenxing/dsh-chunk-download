@@ -7,6 +7,7 @@
 - **HTTP/3（QUIC）支持**：插件 `httpMode` 枚举新增 `h3`（`auto` 仍只在 H1/H2 间测速选择，不会默认走 QUIC）。`h3` 仅对 HTTPS 且未配置代理的请求启用，服务端不支持/QUIC 握手失败时自动回退 HTTP/1.1（`http2: true` 时回退 HTTP/2）；任务快照 `httpMode` 优先展示内核 `appliedHttpMode`，可看出是否真的走成 `h3`。需要带 HTTP/3 支持的新内核版本（0.6.1 内核会把未知的 `h3` 当 h1 处理）。
 - **HTTP/3 多连接与调优参数**：新增 `h3Connections`（默认自动 `min(4, connections)`；1=单连接；2..16 显式）、`h3CongestionControl`（`newreno`/`prague`，默认关闭=NewReno；quic-go 无 BBR）、`h3MaxStreamWindow`、`h3MaxConnWindow`（默认关闭=quic-go 6MiB/15MiB）。多连接用于弱网丢包隔离；CC/流控调优默认不设置，不改变现有行为。
 - **SOCKS5 代理 / Cookie / 压缩**：`proxy` 支持 `socks5://` / `socks5h://`（含用户名密码认证；`socks5h` 由代理解析 DNS）；新增 `cookies`（Netscape/curl 格式文件，任务私有 cookie jar）与 `saveCookies`（任务结束原子写回，0600）；非 Range 清单/小文件请求自动协商解压 `gzip`/`br`/`zstd`（单流下载无视协商的压缩响应也会解压）。
+- **HLS/DASH 字幕**：新增 `subtitles` 参数（`all` 或逗号分隔语言码如 `zh,en`），下载字幕轨保存为 `<name>.<lang>.vtt`（合并 WebVTT 分片；失败记 `postStatus` 不中断主下载）。
 - **多源镜像条带化**：新增 `stripeMirrors`（默认 false）：Range 分片轮流分给多个镜像源并行下载，失败/慢源降权；条带化时主源与镜像 ETag 不一致的镜像会被剔除。
 - **helper 管理**：`chunk_download_control` 新增 `helper-status` / `install-helper`：查看 yt-dlp / gallery-dl / ffmpeg；`install-helper name=yt-dlp [version]` 从 GitHub Release 下载并校验 `SHA2-256SUMS`（fail-closed；直连不通走公开镜像前缀），装到 `<stateDir>/helpers/yt-dlp/`；gallery-dl 仅 PyPI 包，只检测不自动安装。
 

@@ -143,7 +143,7 @@ test('插件注册：九个工具 + 合法 schema + 系统提示词', async () =
     }
     const downloadSchema = tools.get('chunk_download').parameters
     assert.equal(downloadSchema.required, undefined, 'url / urls 二选一，不能硬性 required')
-    for (const key of ['url', 'urls', 'sha256', 'checksum', 'dir', 'connections', 'waitMs', 'mirrors', 'stripeMirrors', 'autoMirror', 'httpMode', 'h3Connections', 'h3CongestionControl', 'h3MaxStreamWindow', 'h3MaxConnWindow', 'cookies', 'saveCookies', 'btFiles', 'ed2kServers']) {
+    for (const key of ['url', 'urls', 'sha256', 'checksum', 'dir', 'connections', 'waitMs', 'mirrors', 'stripeMirrors', 'subtitles', 'autoMirror', 'httpMode', 'h3Connections', 'h3CongestionControl', 'h3MaxStreamWindow', 'h3MaxConnWindow', 'cookies', 'saveCookies', 'btFiles', 'ed2kServers']) {
       assert.ok(downloadSchema.properties[key], `缺少参数 ${key}`)
     }
     for (const key of ['resolver', 'resolverScript', 'jsRuntime', 'nodePath', 'recursive', 'trackers', 'trackerSubscriptions', 'autoSeed', 'autoExtract', 'category', 'autoClassify', 'postScript', 'webhooks', 'githubMirror', 'muxMode', 'ftpsInsecure']) {
