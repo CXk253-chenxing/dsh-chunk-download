@@ -7,6 +7,7 @@
 - **HTTP/3（QUIC）支持**：插件 `httpMode` 枚举新增 `h3`（`auto` 仍只在 H1/H2 间测速选择，不会默认走 QUIC）。`h3` 仅对 HTTPS 且未配置代理的请求启用，服务端不支持/QUIC 握手失败时自动回退 HTTP/1.1（`http2: true` 时回退 HTTP/2）；任务快照 `httpMode` 优先展示内核 `appliedHttpMode`，可看出是否真的走成 `h3`。需要带 HTTP/3 支持的新内核版本（0.6.1 内核会把未知的 `h3` 当 h1 处理）。
 - **HTTP/3 多连接与调优参数**：新增 `h3Connections`（默认自动 `min(4, connections)`；1=单连接；2..16 显式）、`h3CongestionControl`（`newreno`/`prague`，默认关闭=NewReno；quic-go 无 BBR）、`h3MaxStreamWindow`、`h3MaxConnWindow`（默认关闭=quic-go 6MiB/15MiB）。多连接用于弱网丢包隔离；CC/流控调优默认不设置，不改变现有行为。
 - **SOCKS5 代理 / Cookie / 压缩**：`proxy` 支持 `socks5://` / `socks5h://`（含用户名密码认证；`socks5h` 由代理解析 DNS）；新增 `cookies`（Netscape/curl 格式文件，任务私有 cookie jar）与 `saveCookies`（任务结束原子写回，0600）；非 Range 清单/小文件请求自动协商解压 `gzip`/`br`/`zstd`（单流下载无视协商的压缩响应也会解压）。
+- **DASH 音轨语言**：新增 `audioLang`（空=最高码率；如 zh/en；不存在语言回退最高码率）。
 - **定时开始**：新增 `startAt`（Unix 毫秒）：到点前任务保持 queued，到点自动开始。
 - **TLS/认证**：新增 `tlsCAFile`（自定义 CA PEM）、`tlsClientCert`/`tlsClientKey`（mTLS）、`tlsInsecureSkipVerify`（显式跳过校验）、`netrc`/`netrcFile`（Basic Auth，显式 Authorization 优先）。
 - **HLS/DASH 字幕**：新增 `subtitles` 参数（`all` 或逗号分隔语言码如 `zh,en`），下载字幕轨保存为 `<name>.<lang>.vtt`（合并 WebVTT 分片；失败记 `postStatus` 不中断主下载）。
