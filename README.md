@@ -55,6 +55,7 @@ dsh plugin --profile <profile> add https://github.com/CXk253-chenxing/dsh-chunk-
 - **BT 管理**：`trackers[]`、`trackerSubscriptions[]`（文本/JSON/bencode 自动拉取合并）、`autoSeed`、`seedOnly`、`chunk_download_bt` 与 `chunk_download_status` 的 peer/分片/流量统计。
 - **界面**：工具栏进度条 + 完成提示、会话标题栏进度胶囊、侧边栏入口、任务面板（暂停/继续/重试/取消/导出/清理已完成/全局限速）；多任务显示总进度；`export` 可把文件送到手机 `Download/DeepSeekHarness`。
 - **helper 管理**：`chunk_download_control {action:"helper-status"}` 查看 yt-dlp / gallery-dl / ffmpeg 是否可用；`{action:"install-helper", name:"yt-dlp", version?}` 从 GitHub Release 下载 yt-dlp（内核下载 + `SHA2-256SUMS` SHA-256 校验，失败 fail-closed，装到 `<stateDir>/helpers/yt-dlp/`，默认版本 2026.12.12；GitHub 直连不通时自动走公开镜像前缀）。gallery-dl 只有 PyPI 包（无二进制资产），只做检测不自动安装。
+- **TLS/认证**：`tlsCAFile`（自定义 CA PEM）、`tlsClientCert`/`tlsClientKey`（mTLS）、`tlsInsecureSkipVerify`（显式跳过校验，危险，默认 false）；`netrc`/`netrcFile`（netrc 的 host 凭据做 Basic Auth，请求未自带 Authorization 时生效）。
 - **运行时开关**：`tts-kernel config` 与 MCP `config` 支持 `get/set/unset/toggle/reset`，覆盖 `allowPrivateNetwork`、`blockPrivateNetwork`、`allowHTML`、`maxConcurrent`、`globalRate`、`hostLimit`、`connections`、`minSegmentSize`、`httpMode`、`muxMode`、`proxy`、`autoProxy`、`resolver`、`jsRuntime`、`githubMirrorAuto`、`verifyResume`、`fsync`、`autoExtract`、`autoClassify`、`autoSeed`、`btUpload`、`ftpsInsecure`、`autoMirror`、`githubMirror`、`category`。
 - **内核入口**：`tts-kernel serve`（NDJSON over stdio，插件用）/ `tts-kernel mcp`（MCP stdio）/ `tts-kernel rpc`（aria2 JSON-RPC 兼容，独立进程）；插件可用 `chunk_download_rpc` 让 serve 进程内按需启动 aria2 端点（默认 `127.0.0.1:6800`，非回环监听必须带 secret）。
 
