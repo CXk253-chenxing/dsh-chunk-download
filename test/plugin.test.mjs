@@ -1366,3 +1366,73 @@ process.stdin.on('data', (d) => {
     await fsp.rm(root, { recursive: true, force: true })
   }
 })
+
+test('插件透传：digestAuth + netrc 通过内核完成 Digest 认证下载', async () => {
+  const payload = makePayload(256 * 1024)
+  const realm = 'plugin-test'
+  const nonce = 'nonce-42'
+  const user = 'alice'
+  const pass = 's3cret'
+  const server = http.createServer((req, res) => {
+    const auth = req.headers.authorization || ''
+    if (!auth.startsWith('Digest ')) {
+      res.writeHead(401, { 'WWW-Authenticate': `Digest realm="${realm}", nonce="${nonce}", qop="auth", algorithm=MD5` })
+      res.end()
+      return
+    }
+    const params = {}
+    for (const m of auth.matchAll(/(\w+)=("([^"]*)"|[^,\s]+)/g)) params[m[1]] = m[3] ?? m[2]
+    const ha1 = createHash('md5').update(`${user}:${realm}:${pass}`).digest('hex')
+    const ha2 = createHash('md5').update(`${req.method}:${req.url}`).digest('hex')
+    const want = createHash('md5').update(`${ha1}:${nonce}:${params.nc}:${params.cnonce}:auth:${ha2}`).digest('hex')
+    if (params.response !== want || params.username !== user) {
+      res.writeHead(401, { 'WWW-Authenticate': `Digest realm="${realm}", nonce="${nonce}", qop="auth", algorithm=MD5` })
+      res.end()
+      return
+    }
+    res.writeHead(200, { 'Content-Length': String(payload.length) })
+    res.end(payload)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+  const root = await makeTempDir()
+  const netrcFile = path.join(root, 'netrc')
+  await fsp.writeFile(netrcFile, `machine 127.0.0.1 login ${user} password ${pass}\n`, { mode: 0o600 })
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, { dir: path.join(root, 'out'), stateDir: path.join(root, 'state'), connections: 1, notifyOnComplete: false })
+  try {
+    const started = await tools.get('chunk_download').execute({
+      url: `http://127.0.0.1:${port}/digest.bin`, filename: 'digest.bin',
+      netrc: true, netrcFile, digestAuth: true, connections: 1,
+    })
+    assert.equal(started.ok, true, `download 启动失败：${JSON.stringify(started)}`)
+    const waited = await tools.get('chunk_download_wait').execute({ id: started.task.id, timeoutMs: 15000 })
+    assert.equal(waited.ok, true)
+    const got = await fsp.readFile(path.join(root, 'out', 'digest.bin'))
+    assert.equal(sha256(got), sha256(payload))
+  } finally {
+    await dispose()
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('插件配置：scheduleWindows 作为 --schedule-windows 传给内核并持久化', async () => {
+  const root = await makeTempDir()
+  const { ctx, tools, dispose } = createFakeContext()
+  apply(ctx, {
+    dir: path.join(root, 'out'), stateDir: path.join(root, 'state'),
+    scheduleWindows: [{ start: '22:00', end: '06:00', days: [1, 2, 3, 4, 5], rate: 123456 }],
+    notifyOnComplete: false,
+  })
+  try {
+    const res = await tools.get('chunk_download_status').execute({})
+    assert.equal(res.ok, true)
+    const raw = JSON.parse(await fsp.readFile(path.join(root, 'state', 'settings.json'), 'utf8'))
+    assert.equal(Array.isArray(raw.scheduleWindows), true, `settings.json 缺少 scheduleWindows：${JSON.stringify(raw)}`)
+    assert.equal(raw.scheduleWindows[0].rate, 123456)
+    assert.equal(raw.scheduleWindows[0].start, '22:00')
+    assert.deepEqual(raw.scheduleWindows[0].days, [1, 2, 3, 4, 5])
+  } finally {
+    await dispose()
+  }
+})
